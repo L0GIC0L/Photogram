@@ -17,7 +17,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
 import com.google.mlkit.vision.documentscanner.GmsDocumentScanning
@@ -34,15 +39,22 @@ class MainActivity : ComponentActivity() {
     /** An image shared into the app from Photos / Files: scan it as a receipt. */
     private val sharedImage = mutableStateOf<Uri?>(null)
 
+    /** Report from the previous run's crash, shown once so it can be copied or shared. */
+    private val crashReport = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         handleShare(intent)
+        crashReport.value = runCatching { CrashLog.pending(this) }.getOrNull()
         setContent {
             val settings by main.settings.collectAsStateWithLifecycle()
             val s = settings ?: return@setContent
             LarderTheme(mode = s.theme, dynamic = s.dynamicColor) {
                 LarderRoot(main = main, scan = scan, settings = s, sharedImage = sharedImage)
+                crashReport.value?.let { report ->
+                    CrashDialog(report) { CrashLog.clear(this); crashReport.value = null }
+                }
             }
         }
     }
@@ -68,25 +80,39 @@ fun rememberDocumentScanner(pageLimit: Int, onResult: (List<Uri>) -> Unit): () -
     val context = LocalContext.current
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { res ->
         if (res.resultCode == Activity.RESULT_OK) {
-            val result = GmsDocumentScanningResult.fromActivityResultIntent(res.data)
-            val pages = result?.pages?.map { it.imageUri }.orEmpty()
+            val pages = runCatching { GmsDocumentScanningResult.fromActivityResultIntent(res.data)?.pages?.map { it.imageUri } }
+                .onFailure { toast(context, "Couldn't read the scan: ${it.message}") }
+                .getOrNull().orEmpty()
             if (pages.isNotEmpty()) onResult(pages)
         }
     }
-    return {
-        val opts = GmsDocumentScannerOptions.Builder()
-            .setGalleryImportAllowed(true)
-            .setPageLimit(pageLimit)
-            .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
-            .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
-            .build()
-        val activity = context as Activity
-        GmsDocumentScanning.getClient(opts).getStartScanIntent(activity)
-            .addOnSuccessListener { sender -> launcher.launch(IntentSenderRequest.Builder(sender).build()) }
-            .addOnFailureListener { e ->
-                android.widget.Toast.makeText(context, "Scanner unavailable: ${e.message}", android.widget.Toast.LENGTH_LONG).show()
-            }
+    return launch@{
+        val activity = context.findActivity() ?: return@launch toast(context, "Scanner needs an activity")
+        runCatching {
+            val opts = GmsDocumentScannerOptions.Builder()
+                .setGalleryImportAllowed(true)
+                .setPageLimit(pageLimit)
+                .setResultFormats(GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+                .setScannerMode(GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+                .build()
+            GmsDocumentScanning.getClient(opts).getStartScanIntent(activity)
+                .addOnSuccessListener { sender ->
+                    runCatching { launcher.launch(IntentSenderRequest.Builder(sender).build()) }
+                        .onFailure { toast(context, "Scanner failed to open: ${it.message}") }
+                }
+                .addOnFailureListener { e -> toast(context, "Scanner unavailable: ${e.message}") }
+        }.onFailure { toast(context, "Scanner unavailable: ${it.message}") }
     }
+}
+
+private fun toast(context: android.content.Context, msg: String) {
+    android.widget.Toast.makeText(context, msg, android.widget.Toast.LENGTH_LONG).show()
+}
+
+private tailrec fun android.content.Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Composable
@@ -94,4 +120,43 @@ fun RequestNotificationPermissionOnce() {
     if (Build.VERSION.SDK_INT < 33) return
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
     LaunchedEffect(Unit) { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+}
+
+@Composable
+private fun CrashDialog(report: String, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { androidx.compose.material3.Text("Larder crashed last time") },
+        text = {
+            androidx.compose.foundation.layout.Column {
+                androidx.compose.material3.Text("Copy or share this report so the problem can be fixed.")
+                androidx.compose.foundation.layout.Spacer(androidx.compose.ui.Modifier.height(12.dp))
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    androidx.compose.material3.Text(
+                        report,
+                        modifier = androidx.compose.ui.Modifier.heightIn(max = 320.dp)
+                            .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                            .horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+                        fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton({
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report)
+                    .putExtra(Intent.EXTRA_SUBJECT, "Larder crash report")
+                context.startActivity(Intent.createChooser(send, "Share crash report"))
+            }) { androidx.compose.material3.Text("Share") }
+        },
+        dismissButton = {
+            androidx.compose.foundation.layout.Row {
+                androidx.compose.material3.TextButton({ clipboard.setText(androidx.compose.ui.text.AnnotatedString(report)) }) { androidx.compose.material3.Text("Copy") }
+                androidx.compose.material3.TextButton(onDismiss) { androidx.compose.material3.Text("Dismiss") }
+            }
+        },
+    )
 }

@@ -35,6 +35,7 @@ class LarderApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        CrashLog.install(this)
         container = AppContainer(this)
         Notifications.createChannel(this)
         container.scope.launch {
