@@ -1,0 +1,459 @@
+package com.l0gic0l.larder.ui
+
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ReceiptLong
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Category
+import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.filled.Kitchen
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.ShoppingCart
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.adaptive.layout.AnimatedPane
+import androidx.compose.material3.adaptive.layout.ListDetailPaneScaffoldRole
+import androidx.compose.material3.adaptive.layout.PaneAdaptedValue
+import androidx.compose.material3.adaptive.navigation.NavigableListDetailPaneScaffold
+import androidx.compose.material3.adaptive.navigation.rememberListDetailPaneScaffoldNavigator
+import androidx.compose.material3.adaptive.navigationsuite.NavigationSuiteScaffold
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.l0gic0l.larder.RequestNotificationPermissionOnce
+import com.l0gic0l.larder.data.AppSettings
+import com.l0gic0l.larder.data.ItemEntity
+import com.l0gic0l.larder.data.MatchSource
+import com.l0gic0l.larder.data.estimateExpiry
+import com.l0gic0l.larder.domain.CatalogProduct
+import com.l0gic0l.larder.domain.Category
+import com.l0gic0l.larder.domain.Kind
+import com.l0gic0l.larder.domain.Storage
+import com.l0gic0l.larder.rememberDocumentScanner
+import com.l0gic0l.larder.ui.chat.ChatScreen
+import com.l0gic0l.larder.ui.components.CategoryBadge
+import com.l0gic0l.larder.ui.insights.InsightsScreen
+import com.l0gic0l.larder.ui.item.EditFields
+import com.l0gic0l.larder.ui.item.ItemDetailPane
+import com.l0gic0l.larder.ui.item.ItemEditorDialog
+import com.l0gic0l.larder.ui.pantry.ItemRow
+import com.l0gic0l.larder.ui.pantry.PantryList
+import com.l0gic0l.larder.ui.pantry.ThingsList
+import com.l0gic0l.larder.ui.receipts.ReceiptDetailPane
+import com.l0gic0l.larder.ui.receipts.ReceiptList
+import com.l0gic0l.larder.ui.scan.ReviewScreen
+import com.l0gic0l.larder.ui.settings.SettingsScreen
+import com.l0gic0l.larder.ui.shopping.ShoppingScreen
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import java.net.URLEncoder
+import java.time.LocalDate
+
+enum class Tab(val label: String, val icon: ImageVector) {
+    PANTRY("Pantry", Icons.Filled.Kitchen),
+    THINGS("Things", Icons.Filled.Category),
+    RECEIPTS("Receipts", Icons.AutoMirrored.Filled.ReceiptLong),
+    LIST("List", Icons.Filled.ShoppingCart),
+    INSIGHTS("Insights", Icons.Filled.Insights),
+}
+
+@Composable
+fun LarderRoot(main: MainViewModel, scan: ScanViewModel, settings: AppSettings, sharedImage: MutableState<Uri?>) {
+    val nav = rememberNavController()
+    val scanLauncher = rememberDocumentScanner(pageLimit = 5) { uris ->
+        scan.process(uris)
+        nav.navigate("review")
+    }
+    LaunchedEffect(sharedImage.value) {
+        sharedImage.value?.let { uri ->
+            sharedImage.value = null
+            scan.process(listOf(uri))
+            nav.navigate("review")
+        }
+    }
+
+    NavHost(nav, startDestination = "home") {
+        composable("home") {
+            Home(
+                main = main, settings = settings,
+                onScan = scanLauncher,
+                onSettings = { nav.navigate("settings") },
+                onChat = { prompt -> nav.navigate("chat?q=" + URLEncoder.encode(prompt ?: "", "UTF-8")) },
+            )
+        }
+        composable("review") {
+            ReviewScreen(scan, onClose = { nav.popBackStack() }, onSaved = { nav.popBackStack() })
+        }
+        composable("settings") { SettingsScreen(main, settings, onBack = { nav.popBackStack() }) }
+        composable("chat?q={q}") { entry ->
+            val q = entry.arguments?.getString("q")
+            ChatScreen(viewModel(), q, onBack = { nav.popBackStack() }, onOpenSettings = { nav.navigate("settings") })
+        }
+    }
+}
+
+@Composable
+private fun Home(
+    main: MainViewModel,
+    settings: AppSettings,
+    onScan: () -> Unit,
+    onSettings: () -> Unit,
+    onChat: (String?) -> Unit,
+) {
+    var tab by rememberSaveable { mutableStateOf(Tab.PANTRY) }
+    var searching by rememberSaveable { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    var editorSeed by remember { mutableStateOf<EditFields?>(null) }
+    var openItem by remember { mutableStateOf<Long?>(null) }
+    var jumpToReceipt by remember { mutableStateOf<Long?>(null) }
+    val snackbar = remember { SnackbarHostState() }
+    val active by main.active.collectAsStateWithLifecycle()
+    val receipts by main.receipts.collectAsStateWithLifecycle()
+    val shopping by main.shopping.collectAsStateWithLifecycle()
+    val restock by main.restock.collectAsStateWithLifecycle()
+    val stats by main.stats.collectAsStateWithLifecycle()
+
+    if (!settings.onboarded) Welcome(main, onDone = main::setOnboarded, onSettings = { main.setOnboarded(); onSettings() })
+    else RequestNotificationPermissionOnce()
+
+    NavigationSuiteScaffold(
+        navigationSuiteItems = {
+            Tab.entries.forEach { t ->
+                item(
+                    selected = t == tab,
+                    onClick = { tab = t; searching = false },
+                    icon = { Icon(t.icon, null) },
+                    label = { Text(t.label) },
+                )
+            }
+        },
+    ) {
+        val scroll = TopAppBarDefaults.pinnedScrollBehavior()
+        Scaffold(
+            modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+            topBar = {
+                if (searching) SearchBarTop(main, onClose = { searching = false; main.query.value = "" })
+                else TopAppBar(
+                    title = { Text(tab.label) },
+                    scrollBehavior = scroll,
+                    actions = {
+                        IconButton({ searching = true }) { Icon(Icons.Filled.Search, "Search") }
+                        IconButton({ onChat(null) }) { Icon(Icons.Filled.AutoAwesome, "Ask Larder") }
+                        IconButton({ adding = true }) { Icon(Icons.Filled.Add, "Add item") }
+                        IconButton(onSettings) { Icon(Icons.Filled.Settings, "Settings") }
+                    },
+                )
+            },
+            snackbarHost = { SnackbarHost(snackbar) },
+            floatingActionButton = {
+                if (!searching && tab != Tab.LIST && tab != Tab.INSIGHTS) {
+                    ExtendedFloatingActionButton(
+                        onClick = onScan,
+                        icon = { Icon(Icons.Filled.DocumentScanner, null) },
+                        text = { Text("Scan receipt") },
+                    )
+                }
+            },
+            containerColor = MaterialTheme.colorScheme.surface,
+        ) { pad ->
+            androidx.compose.foundation.layout.Box(Modifier.padding(pad)) {
+                if (searching) {
+                    SearchResults(main) { id -> openItem = id }
+                } else when (tab) {
+                    Tab.PANTRY -> ItemsListDetail(main, openItem, onConsumed = { openItem = null }, onOpenReceipt = { jumpToReceipt = it; tab = Tab.RECEIPTS }) { sel, open ->
+                        PantryList(main, active, sel, snackbar, open, onRecipes = {
+                            onChat("Suggest 3 quick recipes that use the food expiring soonest. List which of my items each one uses.")
+                        }, onScan = onScan)
+                    }
+                    Tab.THINGS -> ItemsListDetail(main, openItem, onConsumed = { openItem = null }, onOpenReceipt = { jumpToReceipt = it; tab = Tab.RECEIPTS }) { sel, open ->
+                        ThingsList(main, active, sel, snackbar, open, onScan = onScan)
+                    }
+                    Tab.RECEIPTS -> ReceiptsListDetail(main, receipts, jumpToReceipt, onConsumed = { jumpToReceipt = null }, onScan = onScan)
+                    Tab.LIST -> ShoppingScreen(main, shopping, restock)
+                    Tab.INSIGHTS -> InsightsScreen(stats, hasData = !receipts.isNullOrEmpty())
+                }
+            }
+        }
+    }
+
+    // Search result tapped: show it full screen above everything.
+    if (searching && openItem != null) {
+        androidx.compose.ui.window.Dialog({ openItem = null }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            ItemDetailPane(main, openItem!!, showBack = true, onBack = { openItem = null }, onOpenReceipt = { rid ->
+                openItem = null; searching = false; jumpToReceipt = rid; tab = Tab.RECEIPTS
+            })
+        }
+    }
+
+    if (adding) AddSheet(
+        main,
+        onDismiss = { adding = false },
+        onScanReceipt = { adding = false; onScan() },
+        onPick = { seed -> adding = false; editorSeed = seed },
+    )
+    editorSeed?.let { seed ->
+        ItemEditorDialog("Add item", seed, onDismiss = { editorSeed = null }) { f ->
+            main.addManual(
+                ItemEntity(
+                    name = f.name.trim(), brand = f.brand.trim(), category = f.category,
+                    storage = if (f.category.kind == Kind.FOOD) f.storage else Storage.NONE,
+                    quantity = f.quantity.toDoubleOrNull() ?: 1.0, price = f.price.toDoubleOrNull() ?: 0.0,
+                    purchaseDate = f.purchase, expiryDate = f.expiry, expiryEstimated = !f.expiryManual,
+                    returnBy = f.returnBy, warrantyUntil = f.warrantyUntil, location = f.location, notes = f.notes,
+                    source = MatchSource.MANUAL,
+                )
+            )
+            editorSeed = null
+            tab = if (f.category.kind == Kind.FOOD) Tab.PANTRY else Tab.THINGS
+        }
+    }
+}
+
+/** List on the left, detail on the right when unfolded; one at a time (with back) when folded. */
+@Composable
+private fun ItemsListDetail(
+    main: MainViewModel,
+    externalOpen: Long?,
+    onConsumed: () -> Unit,
+    onOpenReceipt: (Long) -> Unit,
+    list: @Composable (selected: Long?, open: (Long) -> Unit) -> Unit,
+) {
+    val navigator = rememberListDetailPaneScaffoldNavigator<Long>()
+    val scope = rememberCoroutineScope()
+    val open: (Long) -> Unit = { id -> scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, id) } }
+    LaunchedEffect(externalOpen) { externalOpen?.let { open(it); onConsumed() } }
+    val selected = navigator.currentDestination?.contentKey
+    val detailHidden = navigator.scaffoldValue[ListDetailPaneScaffoldRole.Detail] == PaneAdaptedValue.Hidden
+    NavigableListDetailPaneScaffold(
+        navigator = navigator,
+        listPane = { AnimatedPane { list(selected, open) } },
+        detailPane = {
+            AnimatedPane {
+                if (selected != null) {
+                    val showBack = navigator.scaffoldValue[ListDetailPaneScaffoldRole.List] == PaneAdaptedValue.Hidden
+                    ItemDetailPane(main, selected, showBack = showBack, onBack = { scope.launch { navigator.navigateBack() } }, onOpenReceipt = onOpenReceipt)
+                } else if (!detailHidden) {
+                    com.l0gic0l.larder.ui.components.EmptyState("👈", "Pick something", "Details, dates and actions show up here.")
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun ReceiptsListDetail(
+    main: MainViewModel,
+    receipts: List<com.l0gic0l.larder.data.ReceiptSummary>?,
+    externalOpen: Long?,
+    onConsumed: () -> Unit,
+    onScan: () -> Unit,
+) {
+    val navigator = rememberListDetailPaneScaffoldNavigator<Long>()
+    val scope = rememberCoroutineScope()
+    var itemOverlay by remember { mutableStateOf<Long?>(null) }
+    LaunchedEffect(externalOpen) {
+        externalOpen?.let { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, it); onConsumed() }
+    }
+    val selected = navigator.currentDestination?.contentKey
+    NavigableListDetailPaneScaffold(
+        navigator = navigator,
+        listPane = {
+            AnimatedPane {
+                ReceiptList(receipts, selected, onOpen = { id -> scope.launch { navigator.navigateTo(ListDetailPaneScaffoldRole.Detail, id) } }, onScan = onScan)
+            }
+        },
+        detailPane = {
+            AnimatedPane {
+                if (selected != null) {
+                    val showBack = navigator.scaffoldValue[ListDetailPaneScaffoldRole.List] == PaneAdaptedValue.Hidden
+                    ReceiptDetailPane(main, selected, showBack, onBack = { scope.launch { navigator.navigateBack() } }, onOpenItem = { itemOverlay = it })
+                }
+            }
+        },
+    )
+    itemOverlay?.let { id ->
+        androidx.compose.ui.window.Dialog({ itemOverlay = null }, properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            ItemDetailPane(main, id, showBack = true, onBack = { itemOverlay = null }, onOpenReceipt = { itemOverlay = null })
+        }
+    }
+}
+
+@Composable
+private fun SearchBarTop(main: MainViewModel, onClose: () -> Unit) {
+    val q by main.query.collectAsStateWithLifecycle()
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(Unit) { focus.requestFocus() }
+    BackHandler(onBack = onClose)
+    TopAppBar(
+        navigationIcon = { IconButton(onClose) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close search") } },
+        title = {
+            TextField(
+                q, { main.query.value = it }, Modifier.fillMaxWidth().focusRequester(focus),
+                placeholder = { Text("Search everything you own") }, singleLine = true,
+                colors = TextFieldDefaults.colors(
+                    focusedContainerColor = Color.Transparent, unfocusedContainerColor = Color.Transparent,
+                    focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent,
+                ),
+            )
+        },
+    )
+}
+
+@Composable
+private fun SearchResults(main: MainViewModel, onOpen: (Long) -> Unit) {
+    val results by main.searchResults.collectAsStateWithLifecycle()
+    val q by main.query.collectAsStateWithLifecycle()
+    if (q.isNotBlank() && results.isEmpty()) {
+        com.l0gic0l.larder.ui.components.EmptyState("🔍", "Nothing matches “$q”", "Searches names, brands, stores, notes, locations and the original receipt text.")
+        return
+    }
+    LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
+        items(results, key = { it.id }) { i ->
+            Column {
+                ItemRow(i, false, onOpen)
+                if (i.status != com.l0gic0l.larder.domain.ItemStatus.ACTIVE)
+                    Text(i.status.label, Modifier.padding(start = 88.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+@Composable
+private fun AddSheet(main: MainViewModel, onDismiss: () -> Unit, onScanReceipt: () -> Unit, onPick: (EditFields) -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var text by remember { mutableStateOf("") }
+    var matches by remember { mutableStateOf<List<CatalogProduct>>(emptyList()) }
+    LaunchedEffect(text) { matches = if (text.length >= 3) main.searchCatalog(text) else emptyList() }
+    val today = LocalDate.now()
+
+    fun seedFrom(name: String, brand: String, cat: Category) = EditFields(
+        name = name, brand = brand, category = cat, storage = if (cat.isFood) cat.defaultStorage else Storage.NONE,
+        quantity = "1", price = "", purchase = today, expiry = estimateExpiry(cat, cat.defaultStorage, today), expiryManual = false,
+        returnBy = cat.returnDays?.let { today.plusDays(it.toLong()) }, warrantyUntil = cat.warrantyDays?.let { today.plusDays(it.toLong()) },
+        location = "", notes = "",
+    )
+
+    ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
+            ListItem(
+                modifier = Modifier.clickable(onClick = onScanReceipt),
+                leadingContent = { Icon(Icons.Filled.DocumentScanner, null) },
+                headlineContent = { Text("Scan a receipt") },
+                supportingContent = { Text("Up to 5 pages, or import a photo") },
+            )
+            ListItem(
+                modifier = Modifier.clickable {
+                    scope.launch {
+                        val code = runCatching { GmsBarcodeScanning.getClient(ctx).startScan().await().rawValue }.getOrNull() ?: return@launch
+                        val p = main.lookupBarcode(code)
+                        if (p != null) onPick(seedFrom(p.name, p.brand, p.category ?: Category.OTHER))
+                        else {
+                            android.widget.Toast.makeText(ctx, "Barcode $code isn't in the catalogue: type the name", android.widget.Toast.LENGTH_LONG).show()
+                            onPick(seedFrom("", "", Category.OTHER).copy(notes = "Barcode $code"))
+                        }
+                    }
+                },
+                leadingContent = { Icon(Icons.Filled.QrCodeScanner, null) },
+                headlineContent = { Text("Scan a barcode") },
+                supportingContent = { Text("Looks it up in the offline catalogue") },
+            )
+            ListItem(
+                modifier = Modifier.clickable {
+                    val cat = com.l0gic0l.larder.domain.CategoryRules.categorize(text) ?: Category.OTHER
+                    onPick(seedFrom(text.trim(), "", cat))
+                },
+                leadingContent = { Icon(Icons.Filled.Edit, null) },
+                headlineContent = { Text("Type it in") },
+                supportingContent = { Text("For things bought without a receipt, gifts, or things you already had") },
+            )
+            OutlinedTextField(
+                text, { text = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                placeholder = { Text("Or search the catalogue: “hummus”, “brioche”…") }, singleLine = true,
+            )
+            Spacer(Modifier.height(8.dp))
+            matches.forEach { p ->
+                ListItem(
+                    modifier = Modifier.clickable { onPick(seedFrom(p.name, p.brand, p.category ?: Category.OTHER)) },
+                    leadingContent = { CategoryBadge(p.category ?: Category.OTHER, 36.dp) },
+                    headlineContent = { Text(p.name) },
+                    supportingContent = { Text(listOf(p.brand, p.size).filter { it.isNotBlank() }.joinToString(" · ")) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun Welcome(main: MainViewModel, onDone: () -> Unit, onSettings: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = {},
+        icon = { Text("🫙", style = MaterialTheme.typography.displaySmall) },
+        title = { Text("Welcome to Larder") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("• Scan any receipt. Text is read on this phone; nothing is uploaded.")
+                Text("• Food goes to your Pantry with estimated use-by dates. Everything else goes to Things, with return windows.")
+                Text("• Swipe right when you use something, left when you bin it.")
+                Text("• For the best results with abbreviations, download the on-device AI model (2.6 GB, once, on Wi-Fi).")
+            }
+        },
+        confirmButton = { TextButton(onSettings) { Text("Get the AI model") } },
+        dismissButton = { TextButton(onDone) { Text("Later") } },
+    )
+}

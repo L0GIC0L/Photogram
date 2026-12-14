@@ -1,0 +1,317 @@
+package com.l0gic0l.larder.ui
+
+import android.app.Application
+import android.net.Uri
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.l0gic0l.larder.LarderApp
+import com.l0gic0l.larder.ai.DownloadState
+import com.l0gic0l.larder.ai.LlmState
+import com.l0gic0l.larder.ai.ModelOption
+import com.l0gic0l.larder.data.AppSettings
+import com.l0gic0l.larder.data.DraftItem
+import com.l0gic0l.larder.data.Enricher
+import com.l0gic0l.larder.data.ItemEntity
+import com.l0gic0l.larder.data.MatchSource
+import com.l0gic0l.larder.data.ReceiptEntity
+import com.l0gic0l.larder.data.ShoppingEntity
+import com.l0gic0l.larder.data.ThemeMode
+import com.l0gic0l.larder.domain.Category
+import com.l0gic0l.larder.domain.ItemStatus
+import com.l0gic0l.larder.domain.Kind
+import com.l0gic0l.larder.domain.ReceiptParser
+import com.l0gic0l.larder.domain.Storage
+import com.l0gic0l.larder.notify.ExpiryWorker
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.io.File
+import java.time.LocalDate
+
+private val AndroidViewModel.c get() = getApplication<LarderApp>().container
+
+data class Stats(
+    val monthSpend: Double = 0.0,
+    val lastMonthSpend: Double = 0.0,
+    val byCategory: List<Pair<Category, Double>> = emptyList(),
+    val byStore: List<Triple<String, Double, Int>> = emptyList(),
+    val byMonth: List<Pair<String, Double>> = emptyList(),
+    val used90: Int = 0,
+    val wasted90: Int = 0,
+    val wastedValue90: Double = 0.0,
+)
+
+@OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+    private val repo = c.repo
+    private fun <T> kotlinx.coroutines.flow.Flow<T>.state(initial: T) = stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), initial)
+
+    val settings: StateFlow<AppSettings?> = c.settings.flow.map<AppSettings, AppSettings?> { it }.state(null)
+    val active: StateFlow<List<ItemEntity>?> = repo.items.active().map<List<ItemEntity>, List<ItemEntity>?> { it }.state(null)
+    val history = repo.items.history().state(emptyList())
+    val receipts = repo.receipts.summaries().state(null)
+    val shopping = repo.shopping.all().state(emptyList())
+    val llmState: StateFlow<LlmState> = c.llm.state
+    val download = c.models.progress().state(DownloadState.Idle)
+    val aliasCount = repo.aliases.count().state(0)
+
+    val query = MutableStateFlow("")
+    val searchResults = query.debounce(150).flatMapLatest { q ->
+        if (q.isBlank()) flowOf(emptyList()) else repo.items.search(q.trim())
+    }.state(emptyList())
+
+    /** Items you have used up recently that are not back in stock: shopping suggestions. */
+    val restock = combine(repo.items.history(), repo.items.active(), repo.shopping.all()) { hist, act, shop ->
+        val have = act.map { it.name.lowercase() }.toSet()
+        val listed = shop.filter { !it.done }.map { it.name.lowercase() }.toSet()
+        hist.filter { it.status == ItemStatus.USED && it.statusDate?.isAfter(LocalDate.now().minusDays(30)) == true }
+            .filter { it.name.lowercase() !in have && it.name.lowercase() !in listed }
+            .distinctBy { it.name.lowercase() }.take(12)
+    }.state(emptyList())
+
+    val stats: StateFlow<Stats> = run {
+        val today = LocalDate.now()
+        val monthStart = today.withDayOfMonth(1)
+        val from90 = today.minusDays(90)
+        combine(
+            repo.receipts.spendByMonth(monthStart.minusMonths(11)),
+            repo.items.spendByCategory(monthStart.minusMonths(2)),
+            repo.receipts.spendByStore(monthStart.minusMonths(2)),
+            combine(repo.items.usedSince(from90), repo.items.wastedSince(from90), repo.items.wastedValueSince(from90)) { a, b, v -> Triple(a, b, v) },
+        ) { months, cats, stores, waste ->
+            val thisKey = "%04d-%02d".format(today.year, today.monthValue)
+            val last = monthStart.minusMonths(1)
+            val lastKey = "%04d-%02d".format(last.year, last.monthValue)
+            Stats(
+                monthSpend = months.firstOrNull { it.month == thisKey }?.total ?: 0.0,
+                lastMonthSpend = months.firstOrNull { it.month == lastKey }?.total ?: 0.0,
+                byCategory = cats.mapNotNull { cs -> Category.fromKey(cs.category)?.let { it to cs.total } }.filter { it.first != Category.FEE },
+                byStore = stores.map { Triple(it.store, it.total, it.visits) },
+                byMonth = months.map { it.month to it.total },
+                used90 = waste.first, wasted90 = waste.second, wastedValue90 = waste.third,
+            )
+        }.state(Stats())
+    }
+
+    fun item(id: Long) = repo.items.observe(id)
+    fun receipt(id: Long) = repo.receipts.observe(id)
+    fun receiptItems(id: Long) = repo.items.forReceipt(id)
+
+    // ---- item actions
+    fun setStatus(item: ItemEntity, status: ItemStatus, addToList: Boolean = false) =
+        viewModelScope.launch { repo.setStatus(item, status, addToList) }
+    fun restore(item: ItemEntity) = viewModelScope.launch { repo.items.upsert(item) }
+    fun move(item: ItemEntity, storage: Storage) = viewModelScope.launch { repo.move(item, storage) }
+    fun opened(item: ItemEntity) = viewModelScope.launch { repo.markOpened(item) }
+    fun save(item: ItemEntity) = viewModelScope.launch { repo.updateItem(item) }
+    fun delete(item: ItemEntity) = viewModelScope.launch { repo.items.delete(item) }
+    fun addManual(item: ItemEntity) = viewModelScope.launch { repo.addManual(item) }
+    fun setExpiry(item: ItemEntity, date: LocalDate) =
+        viewModelScope.launch { repo.items.upsert(item.copy(expiryDate = date, expiryEstimated = false)) }
+    fun deleteReceipt(r: ReceiptEntity, alsoItems: Boolean) = viewModelScope.launch { repo.deleteReceipt(r, alsoItems) }
+
+    // ---- shopping
+    fun addShopping(name: String) = viewModelScope.launch {
+        if (name.isNotBlank()) {
+            val cat = com.l0gic0l.larder.domain.CategoryRules.categorize(com.l0gic0l.larder.domain.Abbreviations.expand(name)) ?: Category.OTHER
+            repo.addToShopping(name.trim(), cat)
+        }
+    }
+    fun toggleShopping(s: ShoppingEntity) = viewModelScope.launch { repo.shopping.upsert(s.copy(done = !s.done)) }
+    fun deleteShopping(s: ShoppingEntity) = viewModelScope.launch { repo.shopping.delete(s) }
+    fun clearDone() = viewModelScope.launch { repo.shopping.clearDone() }
+
+    // ---- catalog lookups (barcode / add)
+    suspend fun lookupBarcode(code: String) = c.catalog.matcher().byBarcode(code)
+    suspend fun searchCatalog(text: String) = c.catalog.matcher().search(text, 8)
+
+    // ---- expiry stamp scan
+    suspend fun readExpiry(uri: Uri): LocalDate? = ReceiptParser.findExpiryDate(c.ocr.plain(uri))
+
+    // ---- settings
+    fun setModel(id: String) = viewModelScope.launch { c.settings.setModel(id); c.llm.release() }
+    fun download(opt: ModelOption) = viewModelScope.launch { c.models.start(opt) }
+    fun cancelDownload() = viewModelScope.launch { c.models.cancel() }
+    fun deleteModel(opt: ModelOption) = viewModelScope.launch {
+        c.llm.release(); c.models.delete(opt)
+        if (c.settings.current().modelId == opt.id) c.settings.setModel(c.models.installed().firstOrNull()?.id ?: "")
+    }
+    fun isInstalled(opt: ModelOption) = c.models.isInstalled(opt)
+    fun setGpu(v: Boolean) = viewModelScope.launch { c.settings.setGpu(v); c.llm.release() }
+    fun setAi(v: Boolean) = viewModelScope.launch { c.settings.setAi(v) }
+    fun setRemindDays(v: Int) = viewModelScope.launch { c.settings.setRemindDays(v) }
+    fun setReminderHour(v: Int) = viewModelScope.launch { c.settings.setReminderHour(v); ExpiryWorker.schedule(getApplication(), v) }
+    fun setTheme(v: ThemeMode) = viewModelScope.launch { c.settings.setTheme(v) }
+    fun setDynamic(v: Boolean) = viewModelScope.launch { c.settings.setDynamicColor(v) }
+    fun setOnboarded() = viewModelScope.launch { c.settings.setOnboarded() }
+    fun clearAliases() = viewModelScope.launch { repo.aliases.clear() }
+    suspend fun exportCsv(): File = repo.exportCsv()
+
+    val testResult = MutableStateFlow<String?>(null)
+    fun testModel() = viewModelScope.launch {
+        testResult.value = "Loading model…"
+        val t0 = System.currentTimeMillis()
+        testResult.value = runCatching {
+            val reply = c.llm.complete("Answer in one short sentence.", "What does the receipt line \"GV WHL MLK 1G\" mean?")
+            "\"$reply\"\n(${(System.currentTimeMillis() - t0) / 100 / 10.0}s including load)"
+        }.getOrElse { "Failed: ${it.message}" }
+    }
+}
+
+// --------------------------------------------------------------------------------------------
+
+data class ScanState(
+    val busy: Boolean = false,
+    val step: String = "",
+    val aiProgress: Pair<Int, Int>? = null,
+    val images: List<String> = emptyList(),
+    val rows: List<String> = emptyList(),
+    val store: String = "",
+    val date: LocalDate = LocalDate.now(),
+    val subtotal: Double? = null,
+    val tax: Double? = null,
+    val total: Double? = null,
+    val drafts: List<DraftItem> = emptyList(),
+    val error: String? = null,
+    val saved: Boolean = false,
+) {
+    val includedSum get() = drafts.filter { it.include }.sumOf { it.price }
+}
+
+class ScanViewModel(app: Application) : AndroidViewModel(app) {
+    private val _state = MutableStateFlow(ScanState())
+    val state = _state.asStateFlow()
+    private var nextKey = 10_000L
+
+    fun process(uris: List<Uri>) {
+        _state.value = ScanState(busy = true, step = "Saving scan")
+        viewModelScope.launch {
+            try {
+                val paths = c.repo.persistImages(uris)
+                _state.update { it.copy(images = paths, step = "Reading text") }
+                val rows = paths.flatMap { c.ocr.rows(Uri.fromFile(File(it))) }
+                val parsed = ReceiptParser.parse(rows)
+                val date = parsed.date ?: LocalDate.now()
+                _state.update {
+                    it.copy(
+                        rows = rows, store = parsed.store ?: "", date = date,
+                        subtotal = parsed.subtotal, tax = parsed.tax, total = parsed.total, step = "Matching products",
+                    )
+                }
+                if (parsed.lines.isEmpty()) {
+                    _state.update { it.copy(busy = false, error = "No priced lines found. Try a flatter, brighter photo, or add items by hand.") }
+                    return@launch
+                }
+                val drafts = c.enricher.enrich(parsed.store, parsed.lines, date) { p ->
+                    when (p) {
+                        is Enricher.Progress.Step -> _state.update { it.copy(step = p.label) }
+                        is Enricher.Progress.Ai -> _state.update { it.copy(aiProgress = p.done to p.total) }
+                    }
+                }
+                _state.update { it.copy(drafts = drafts, busy = false, step = "") }
+            } catch (t: Throwable) {
+                _state.update { it.copy(busy = false, error = t.message ?: "Scan failed") }
+            }
+        }
+    }
+
+    fun update(d: DraftItem) = _state.update { s -> s.copy(drafts = s.drafts.map { if (it.key == d.key) d else it }) }
+    fun toggle(d: DraftItem) = update(d.copy(include = !d.include))
+    fun setStore(v: String) = _state.update { it.copy(store = v) }
+    fun setDate(v: LocalDate) = _state.update { s ->
+        val shift = java.time.temporal.ChronoUnit.DAYS.between(s.date, v)
+        s.copy(date = v, drafts = s.drafts.map { d ->
+            d.copy(expiry = d.expiry?.plusDays(shift), returnBy = d.returnBy?.plusDays(shift), warrantyUntil = d.warrantyUntil?.plusDays(shift))
+        })
+    }
+    fun setTotal(v: Double?) = _state.update { it.copy(total = v) }
+    fun addBlank() = _state.update { s ->
+        s.copy(drafts = s.drafts + DraftItem(
+            key = nextKey++, raw = "", name = "", brand = "", category = Category.OTHER, storage = Storage.NONE,
+            quantity = 1.0, price = 0.0, expiry = null, returnBy = null, warrantyUntil = null, source = MatchSource.MANUAL, edited = true,
+        ))
+    }
+    fun remove(d: DraftItem) = _state.update { s -> s.copy(drafts = s.drafts.filterNot { it.key == d.key }) }
+    fun reset() { _state.value = ScanState() }
+
+    @androidx.annotation.VisibleForTesting
+    internal fun showForPreview(s: ScanState) { _state.value = s }
+
+    fun save() = viewModelScope.launch {
+        val s = _state.value
+        c.repo.saveScan(
+            store = s.store.ifBlank { "Unknown store" }, date = s.date, subtotal = s.subtotal, tax = s.tax, total = s.total,
+            imagePaths = s.images, rawText = s.rows.joinToString("\n"),
+            drafts = s.drafts.filter { it.name.isNotBlank() }.map { d ->
+                if (d.category.kind != Kind.FOOD) d.copy(storage = Storage.NONE) else d
+            },
+        )
+        _state.update { it.copy(saved = true) }
+    }
+}
+
+// --------------------------------------------------------------------------------------------
+
+data class ChatMessage(val fromUser: Boolean, val text: String)
+
+class ChatViewModel(app: Application) : AndroidViewModel(app) {
+    private val _messages = MutableStateFlow<List<ChatMessage>>(emptyList())
+    val messages = _messages.asStateFlow()
+    val busy = MutableStateFlow(false)
+    val llmState = c.llm.state
+
+    suspend fun modelReady() = c.llm.isAvailable()
+
+    fun send(text: String) {
+        if (text.isBlank() || busy.value) return
+        val history = _messages.value.chunked(2).filter { it.size == 2 && it[0].fromUser }.map { it[0].text to it[1].text }.takeLast(4)
+        _messages.update { it + ChatMessage(true, text) + ChatMessage(false, "") }
+        busy.value = true
+        viewModelScope.launch {
+            try {
+                val system = buildSystem()
+                c.llm.stream(system, history, text).collect { partial ->
+                    _messages.update { list -> list.dropLast(1) + ChatMessage(false, partial) }
+                }
+            } catch (t: Throwable) {
+                _messages.update { list -> list.dropLast(1) + ChatMessage(false, "Sorry, the on-device model failed: ${t.message}") }
+            } finally {
+                busy.value = false
+            }
+        }
+    }
+
+    fun clear() { _messages.value = emptyList() }
+
+    private suspend fun buildSystem(): String {
+        val today = LocalDate.now()
+        val active = c.repo.items.activeNow()
+        val receipts = c.repo.receipts.everything().sortedByDescending { it.date }.take(15)
+        val food = active.filter { it.kind == Kind.FOOD }.sortedBy { it.expiryDate ?: LocalDate.MAX }.take(120)
+        val things = active.filter { it.kind != Kind.FOOD }.take(80)
+        return buildString {
+            appendLine("You are Larder, a concise household assistant living on the user's phone. Today is $today.")
+            appendLine("Answer using ONLY the inventory and receipts below. If something is not listed, say so. Keep answers short and practical.")
+            appendLine()
+            appendLine("FOOD IN STOCK (name | storage | expires):")
+            food.forEach { appendLine("- ${it.name} | ${it.storage.label} | ${it.expiryDate ?: "no date"}${if (it.openedDate != null) " | opened" else ""}") }
+            appendLine()
+            appendLine("OTHER THINGS OWNED (name | category | bought | store | price):")
+            things.forEach { appendLine("- ${it.name} | ${it.category.label} | ${it.purchaseDate} | ${it.store} | ${"%.2f".format(it.price)}") }
+            appendLine()
+            appendLine("RECENT RECEIPTS (store | date | total):")
+            receipts.forEach { appendLine("- ${it.store} | ${it.date} | ${it.total?.let { t -> "%.2f".format(t) } ?: "?"}") }
+        }
+    }
+}

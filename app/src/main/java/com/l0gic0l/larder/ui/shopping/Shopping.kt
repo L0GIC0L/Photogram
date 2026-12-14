@@ -1,0 +1,103 @@
+package com.l0gic0l.larder.ui.shopping
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.unit.dp
+import com.l0gic0l.larder.data.ItemEntity
+import com.l0gic0l.larder.data.ShoppingEntity
+import com.l0gic0l.larder.ui.MainViewModel
+import com.l0gic0l.larder.ui.components.EmptyState
+import com.l0gic0l.larder.ui.components.SectionHeader
+
+@Composable
+fun ShoppingScreen(vm: MainViewModel, list: List<ShoppingEntity>, restock: List<ItemEntity>) {
+    var text by rememberSaveable { mutableStateOf("") }
+    val open = list.filter { !it.done }
+    val done = list.filter { it.done }
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 112.dp)) {
+        item {
+            OutlinedTextField(
+                text, { text = it }, Modifier.fillMaxWidth().padding(16.dp),
+                placeholder = { Text("Add to the list") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { vm.addShopping(text); text = "" }),
+                trailingIcon = { IconButton({ vm.addShopping(text); text = "" }, enabled = text.isNotBlank()) { Icon(Icons.Filled.Add, "Add") } },
+            )
+        }
+        if (restock.isNotEmpty()) item {
+            SectionHeader("Recently used up")
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(restock, key = { it.id }) { i ->
+                    SuggestionChip({ vm.addShopping(i.name) }, label = { Text("${i.category.emoji} ${i.name}") })
+                }
+            }
+        }
+        if (open.isEmpty() && done.isEmpty()) item {
+            EmptyState("📝", "List is empty", "Add things here, or tap “Add to list” on any item. Buying it on a scanned receipt ticks it off automatically.")
+        }
+        if (open.isNotEmpty()) {
+            val grouped = open.groupBy { it.category }.toSortedMap(compareBy { it.ordinal })
+            grouped.forEach { (cat, l) ->
+                item(key = "h-${cat.name}") { SectionHeader("${cat.emoji} ${cat.label}", l.size) }
+                items(l, key = { it.id }) { s -> ShopRow(vm, s) }
+            }
+        }
+        if (done.isNotEmpty()) {
+            item(key = "done") {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    SectionHeader("Done", done.size, Modifier.weight(1f))
+                    TextButton(vm::clearDone, Modifier.padding(end = 12.dp)) { Text("Clear") }
+                }
+            }
+            items(done, key = { it.id }) { s -> ShopRow(vm, s) }
+        }
+    }
+}
+
+@Composable
+private fun ShopRow(vm: MainViewModel, s: ShoppingEntity) {
+    ListItem(
+        modifier = Modifier.clickable { vm.toggleShopping(s) },
+        leadingContent = { Checkbox(s.done, { vm.toggleShopping(s) }) },
+        headlineContent = {
+            Text(
+                s.name,
+                textDecoration = if (s.done) TextDecoration.LineThrough else null,
+                color = if (s.done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            )
+        },
+        trailingContent = { IconButton({ vm.deleteShopping(s) }) { Icon(Icons.Filled.Close, "Remove") } },
+    )
+}

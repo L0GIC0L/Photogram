@@ -1,0 +1,127 @@
+package com.l0gic0l.larder.data
+
+import android.content.Context
+import android.net.Uri
+import androidx.room.withTransaction
+import com.l0gic0l.larder.domain.Category
+import com.l0gic0l.larder.domain.ItemStatus
+import com.l0gic0l.larder.domain.Kind
+import com.l0gic0l.larder.domain.Storage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.time.LocalDate
+import java.util.UUID
+
+class Repository(
+    private val context: Context,
+    val db: LarderDatabase,
+) {
+    val items get() = db.items()
+    val receipts get() = db.receipts()
+    val shopping get() = db.shopping()
+    val aliases get() = db.aliases()
+
+    /** Copies scanner output (temporary URIs) into app storage so the receipt image stays available. */
+    suspend fun persistImages(uris: List<Uri>): List<String> = withContext(Dispatchers.IO) {
+        val dir = File(context.filesDir, "receipts").apply { mkdirs() }
+        uris.mapNotNull { uri ->
+            runCatching {
+                val f = File(dir, "${UUID.randomUUID()}.jpg")
+                context.contentResolver.openInputStream(uri)!!.use { input -> f.outputStream().use { input.copyTo(it) } }
+                f.absolutePath
+            }.getOrNull()
+        }
+    }
+
+    suspend fun saveScan(
+        store: String,
+        date: LocalDate,
+        subtotal: Double?,
+        tax: Double?,
+        total: Double?,
+        imagePaths: List<String>,
+        rawText: String,
+        drafts: List<DraftItem>,
+    ): Long = db.withTransaction {
+        val rid = receipts.insert(
+            ReceiptEntity(
+                store = store, date = date, subtotal = subtotal, tax = tax, total = total,
+                imagePaths = imagePaths.joinToString("|"), rawText = rawText,
+            )
+        )
+        val keep = drafts.filter { it.include }
+        items.insertAll(keep.map { it.toEntity(rid, store, date) })
+        // Learn from anything the user corrected, and from AI answers, so the same line is instant next time.
+        keep.filter { it.edited || it.source == MatchSource.AI }.forEach { d ->
+            aliases.upsert(AliasEntity(aliasKey(d.raw), d.name, d.brand, d.category, d.storage))
+        }
+        // Anything bought that was on the shopping list gets ticked off.
+        keep.forEach { d -> shopping.findOpen(d.name)?.let { shopping.upsert(it.copy(done = true)) } }
+        rid
+    }
+
+    suspend fun updateItem(item: ItemEntity, learn: Boolean = true) {
+        items.upsert(item)
+        if (learn && item.rawName.isNotBlank()) {
+            aliases.upsert(AliasEntity(aliasKey(item.rawName), item.name, item.brand, item.category, item.storage))
+        }
+    }
+
+    suspend fun setStatus(item: ItemEntity, status: ItemStatus, addToList: Boolean = false) {
+        items.upsert(item.copy(status = status, statusDate = if (status == ItemStatus.ACTIVE) null else LocalDate.now()))
+        if (addToList) addToShopping(item.name, item.category)
+    }
+
+    /** Moves food between fridge/freezer/pantry and re-estimates the date from today. */
+    suspend fun move(item: ItemEntity, storage: Storage) {
+        val newExpiry = if (item.expiryEstimated) estimateExpiry(item.category, storage, LocalDate.now()) ?: item.expiryDate else item.expiryDate
+        items.upsert(item.copy(storage = storage, expiryDate = newExpiry))
+    }
+
+    suspend fun markOpened(item: ItemEntity) {
+        // Opened items generally last a fraction of their sealed life; cap at a week for fridge items.
+        val cap = when (item.storage) { Storage.FRIDGE -> 7L; Storage.PANTRY -> 60L; else -> null }
+        val today = LocalDate.now()
+        val newExpiry = cap?.let { c -> listOfNotNull(item.expiryDate, today.plusDays(c)).minOrNull() } ?: item.expiryDate
+        items.upsert(item.copy(openedDate = today, expiryDate = newExpiry))
+    }
+
+    suspend fun addToShopping(name: String, category: Category = Category.OTHER) {
+        if (shopping.findOpen(name) == null) shopping.insert(ShoppingEntity(name = name, category = category))
+    }
+
+    suspend fun addManual(item: ItemEntity): Long = items.insert(item)
+
+    suspend fun deleteReceipt(r: ReceiptEntity, alsoItems: Boolean) = db.withTransaction {
+        if (alsoItems) items.everything().filter { it.receiptId == r.id }.forEach { items.delete(it) }
+        receipts.delete(r)
+        r.images.forEach { File(it).delete() }
+    }
+
+    /** CSV export of everything, for spreadsheets or backup. */
+    suspend fun exportCsv(): File = withContext(Dispatchers.IO) {
+        val f = File(context.cacheDir, "larder-export-${LocalDate.now()}.csv")
+        val rs = receipts.everything().associateBy { it.id }
+        f.bufferedWriter().use { w ->
+            w.appendLine("id,name,brand,category,kind,storage,quantity,price,store,purchase_date,expiry_date,status,return_by,warranty_until,location,notes,receipt_raw_line,receipt_total")
+            items.everything().forEach { i ->
+                fun q(s: Any?) = "\"" + (s?.toString() ?: "").replace("\"", "\"\"") + "\""
+                w.appendLine(listOf(
+                    i.id, q(i.name), q(i.brand), i.category.label.let(::q), i.kind, i.storage, i.quantity, "%.2f".format(i.price),
+                    q(i.store), i.purchaseDate, i.expiryDate ?: "", i.status, i.returnBy ?: "", i.warrantyUntil ?: "",
+                    q(i.location), q(i.notes), q(i.rawName), i.receiptId?.let { rs[it]?.total } ?: "",
+                ).joinToString(","))
+            }
+        }
+        f
+    }
+}
+
+fun DraftItem.toEntity(receiptId: Long?, store: String, date: LocalDate) = ItemEntity(
+    receiptId = receiptId, name = name, rawName = raw, brand = brand, category = category,
+    storage = if (category.kind == Kind.FOOD) storage else Storage.NONE,
+    quantity = quantity, price = price, store = store, purchaseDate = date,
+    expiryDate = expiry, expiryEstimated = true, returnBy = returnBy, warrantyUntil = warrantyUntil,
+    barcode = code, source = source,
+)
