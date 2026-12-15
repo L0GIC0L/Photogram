@@ -41,6 +41,8 @@ data class DraftItem(
     val code: String = "",
     val include: Boolean = true,
     val edited: Boolean = false,
+    /** The user set the date (from the package), so it isn't an estimate. */
+    val expiryManual: Boolean = false,
 )
 
 fun estimateExpiry(category: Category, storage: Storage, from: LocalDate, name: String = ""): LocalDate? =
@@ -53,7 +55,7 @@ fun defaultStorageFor(name: String, category: Category): Storage =
 fun DraftItem.withCategory(c: Category, purchase: LocalDate, store: String? = null): DraftItem {
     val st = if (c.kind == Kind.FOOD) (if (storage == Storage.NONE) defaultStorageFor(name, c) else storage) else Storage.NONE
     return copy(
-        category = c, storage = st, expiry = estimateExpiry(c, st, purchase, name),
+        category = c, storage = st, expiry = if (expiryManual) expiry else estimateExpiry(c, st, purchase, name),
         returnBy = Stores.returnDays(store, c, brand)?.let { purchase.plusDays(it.toLong()) },
         warrantyUntil = c.warrantyDays?.let { purchase.plusDays(it.toLong()) },
         include = c != Category.FEE, edited = true,
@@ -61,7 +63,7 @@ fun DraftItem.withCategory(c: Category, purchase: LocalDate, store: String? = nu
 }
 
 fun DraftItem.withStorage(s: Storage, purchase: LocalDate) =
-    copy(storage = s, expiry = estimateExpiry(category, s, purchase, name), edited = true)
+    copy(storage = s, expiry = if (expiryManual) expiry else estimateExpiry(category, s, purchase, name), edited = true)
 
 class Enricher(
     private val catalog: Catalog,
@@ -110,8 +112,11 @@ class Enricher(
             val key = idx.toLong()
             val price = (line.price - line.discount).coerceAtLeast(0.0)
             val alias = aliases.get(aliasKey(parsedLines[idx].name)) ?: aliases.get(aliasKey(line.name))
+            // A date the user once set for this product, if it's kept in the same place.
+            val learnedDays = alias?.shelfDays
             val draft: DraftItem = when {
                 alias != null -> make(key, line, price, alias.name, alias.brand, alias.category, alias.storage, MatchSource.LEARNED, purchase, chain, keepStorage = true)
+                    .let { d -> if (learnedDays != null && d.storage == alias.storage) d.copy(expiry = purchase.plusDays(learnedDays.toLong())) else d }
                 else -> {
                     val byCode = line.code?.let { catalog.byCode(it, chain) } ?: fromWeb[idx]
                     val m = byCode?.let { MatchResult(it, 1.0) } ?: matcher?.match(line.name, threshold, chain)
@@ -143,8 +148,9 @@ class Enricher(
                 }
             }
             out += draft
-            // Fresh food the shelf-life table doesn't know (sour cream, kimchi...): let the AI judge.
-            if (idx !in needsAi && needsShelfLife(draft)) { needsAi += idx; lifeOnly += idx }
+            // Fresh food the shelf-life table doesn't know (sour cream, kimchi...): let the AI judge,
+            // unless the user already told us.
+            if (idx !in needsAi && learnedDays == null && needsShelfLife(draft)) { needsAi += idx; lifeOnly += idx }
         }
         needsAi.sort()
 

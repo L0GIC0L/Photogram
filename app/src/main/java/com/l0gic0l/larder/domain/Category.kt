@@ -23,7 +23,8 @@ enum class ItemStatus(val label: String) {
  * Fixed category list. The LLM and the rules engine must pick from these keys,
  * which keeps the database clean and the views predictable.
  *
- * shelfLife = typical days the item stays good, per storage place (null = not applicable).
+ * shelfLife = days from purchase to the date a sealed package typically shows, per storage place
+ * (null = not applicable).
  * returnDays / warrantyDays apply to durable goods (typical US retail defaults).
  */
 enum class Category(
@@ -39,15 +40,15 @@ enum class Category(
 ) {
     PRODUCE("Produce", "🥬", Kind.FOOD, Storage.FRIDGE, fridgeDays = 7, freezerDays = 240, pantryDays = 5),
     FRUIT("Fruit", "🍎", Kind.FOOD, Storage.PANTRY, fridgeDays = 14, freezerDays = 240, pantryDays = 6),
-    DAIRY("Dairy", "🥛", Kind.FOOD, Storage.FRIDGE, fridgeDays = 10, freezerDays = 90),
-    CHEESE("Cheese", "🧀", Kind.FOOD, Storage.FRIDGE, fridgeDays = 28, freezerDays = 180),
+    DAIRY("Dairy", "🥛", Kind.FOOD, Storage.FRIDGE, fridgeDays = 21, freezerDays = 90),
+    CHEESE("Cheese", "🧀", Kind.FOOD, Storage.FRIDGE, fridgeDays = 45, freezerDays = 180),
     EGGS("Eggs", "🥚", Kind.FOOD, Storage.FRIDGE, fridgeDays = 35),
-    MEAT("Meat", "🥩", Kind.FOOD, Storage.FRIDGE, fridgeDays = 3, freezerDays = 180),
-    POULTRY("Poultry", "🍗", Kind.FOOD, Storage.FRIDGE, fridgeDays = 2, freezerDays = 270),
-    SEAFOOD("Seafood", "🐟", Kind.FOOD, Storage.FRIDGE, fridgeDays = 2, freezerDays = 180),
-    DELI("Deli & prepared", "🥪", Kind.FOOD, Storage.FRIDGE, fridgeDays = 5, freezerDays = 60),
-    BAKERY("Bread & bakery", "🍞", Kind.FOOD, Storage.PANTRY, fridgeDays = 10, freezerDays = 90, pantryDays = 6),
-    FROZEN("Frozen food", "🧇", Kind.FOOD, Storage.FREEZER, fridgeDays = 3, freezerDays = 240),
+    MEAT("Meat", "🥩", Kind.FOOD, Storage.FRIDGE, fridgeDays = 5, freezerDays = 180),
+    POULTRY("Poultry", "🍗", Kind.FOOD, Storage.FRIDGE, fridgeDays = 4, freezerDays = 270),
+    SEAFOOD("Seafood", "🐟", Kind.FOOD, Storage.FRIDGE, fridgeDays = 3, freezerDays = 180),
+    DELI("Deli & prepared", "🥪", Kind.FOOD, Storage.FRIDGE, fridgeDays = 7, freezerDays = 60),
+    BAKERY("Bread & bakery", "🍞", Kind.FOOD, Storage.PANTRY, fridgeDays = 14, freezerDays = 90, pantryDays = 7),
+    FROZEN("Frozen food", "🧇", Kind.FOOD, Storage.FREEZER, fridgeDays = 3, freezerDays = 365),
     GRAINS("Rice, pasta & grains", "🍝", Kind.FOOD, Storage.PANTRY, pantryDays = 540),
     CANNED("Canned & jarred", "🥫", Kind.FOOD, Storage.PANTRY, pantryDays = 730),
     BAKING("Baking", "🧁", Kind.FOOD, Storage.PANTRY, pantryDays = 365),
@@ -56,7 +57,7 @@ enum class Category(
     CONDIMENTS("Sauces & condiments", "🧂", Kind.FOOD, Storage.PANTRY, fridgeDays = 180, pantryDays = 365),
     SPICES("Spices & seasoning", "🌶️", Kind.FOOD, Storage.PANTRY, pantryDays = 730),
     OILS("Oils & vinegar", "🫒", Kind.FOOD, Storage.PANTRY, pantryDays = 540),
-    BEVERAGES("Drinks", "🧃", Kind.FOOD, Storage.PANTRY, fridgeDays = 10, pantryDays = 270),
+    BEVERAGES("Drinks", "🧃", Kind.FOOD, Storage.PANTRY, fridgeDays = 30, pantryDays = 270),
     COFFEE_TEA("Coffee & tea", "☕", Kind.FOOD, Storage.PANTRY, pantryDays = 365),
     ALCOHOL("Beer & wine", "🍷", Kind.FOOD, Storage.PANTRY, pantryDays = 365),
     BABY_FOOD("Baby food", "🍼", Kind.FOOD, Storage.PANTRY, pantryDays = 365),

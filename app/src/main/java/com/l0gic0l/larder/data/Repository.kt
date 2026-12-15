@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 class Repository(
@@ -108,7 +109,7 @@ class Repository(
         items.insertAll(keep.map { it.toEntity(rid, store, date) })
         // Learn from anything the user corrected, and from AI answers, so the same line is instant next time.
         keep.filter { it.edited || it.source == MatchSource.AI }.forEach { d ->
-            aliases.upsert(AliasEntity(aliasKey(d.raw), d.name, d.brand, d.category, d.storage))
+            remember(d.raw, d.name, d.brand, d.category, d.storage, shelfDays(d.category, date, d.expiry, d.expiryManual, null))
         }
         // Anything bought that was on the shopping list gets ticked off.
         keep.forEach { d -> shopping.findOpen(d.name)?.let { shopping.upsert(it.copy(done = true)) } }
@@ -118,8 +119,30 @@ class Repository(
     suspend fun updateItem(item: ItemEntity, learn: Boolean = true) {
         items.upsert(item)
         if (learn && item.rawName.isNotBlank()) {
-            aliases.upsert(AliasEntity(aliasKey(item.rawName), item.name, item.brand, item.category, item.storage))
+            remember(
+                item.rawName, item.name, item.brand, item.category, item.storage,
+                shelfDays(item.category, item.purchaseDate, item.expiryDate, !item.expiryEstimated, item.openedDate),
+            )
         }
+    }
+
+    /** The date read from the package (typed or scanned): it replaces the estimate and is remembered. */
+    suspend fun setExpiry(item: ItemEntity, date: LocalDate) = updateItem(item.copy(expiryDate = date, expiryEstimated = false))
+
+    /**
+     * Remember a receipt line's product. A shelf life learned earlier is kept unless a new one is
+     * given, or the product now lives somewhere else (fridge days say nothing about the freezer).
+     */
+    private suspend fun remember(raw: String, name: String, brand: String, category: Category, storage: Storage, shelfDays: Int?) {
+        val key = aliasKey(raw)
+        val days = shelfDays ?: aliases.get(key)?.takeIf { it.storage == storage }?.shelfDays
+        aliases.upsert(AliasEntity(key, name, brand, category, storage, shelfDays = days))
+    }
+
+    /** Days from purchase to a date the user set on a sealed food package, if it's believable. */
+    private fun shelfDays(category: Category, purchase: LocalDate, expiry: LocalDate?, setByUser: Boolean, opened: LocalDate?): Int? {
+        if (!setByUser || expiry == null || opened != null || category.kind != Kind.FOOD) return null
+        return ChronoUnit.DAYS.between(purchase, expiry).toInt().takeIf { it in 1..1095 }
     }
 
     suspend fun setStatus(item: ItemEntity, status: ItemStatus, addToList: Boolean = false) {
@@ -135,7 +158,10 @@ class Repository(
         var changed = 0
         for (item in items.activeNow()) {
             if (!item.expiryEstimated || item.openedDate != null || item.category.kind != Kind.FOOD) continue
-            val fresh = estimateExpiry(item.category, item.storage, item.purchaseDate, item.name) ?: continue
+            val learned = item.rawName.takeIf { it.isNotBlank() }?.let { aliases.get(aliasKey(it)) }
+                ?.takeIf { it.storage == item.storage }?.shelfDays
+            val fresh = learned?.let { item.purchaseDate.plusDays(it.toLong()) }
+                ?: estimateExpiry(item.category, item.storage, item.purchaseDate, item.name) ?: continue
             if (fresh != item.expiryDate) { items.upsert(item.copy(expiryDate = fresh)); changed++ }
         }
         return changed
@@ -190,6 +216,6 @@ fun DraftItem.toEntity(receiptId: Long?, store: String, date: LocalDate) = ItemE
     receiptId = receiptId, name = name, rawName = raw, brand = brand, category = category,
     storage = if (category.kind == Kind.FOOD) storage else Storage.NONE,
     quantity = quantity, price = price, store = store, purchaseDate = date,
-    expiryDate = expiry, expiryEstimated = true, returnBy = returnBy, warrantyUntil = warrantyUntil,
+    expiryDate = expiry, expiryEstimated = !expiryManual, returnBy = returnBy, warrantyUntil = warrantyUntil,
     barcode = code, source = source,
 )

@@ -11,6 +11,8 @@ import androidx.room.Room
 import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 import androidx.room.Upsert
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
 
@@ -140,7 +142,7 @@ interface ShoppingDao {
 
 @Database(
     entities = [ReceiptEntity::class, ItemEntity::class, AliasEntity::class, ShoppingEntity::class],
-    version = 1,
+    version = 2,
     exportSchema = true,
 )
 @TypeConverters(Converters::class)
@@ -151,8 +153,15 @@ abstract class LarderDatabase : RoomDatabase() {
     abstract fun shopping(): ShoppingDao
 
     companion object {
-        fun build(context: Context): LarderDatabase =
-            Room.databaseBuilder(context, LarderDatabase::class.java, "larder.db").build()
+        /** 1 -> 2 (1.0.6): learned corrections also remember a shelf life the user set. */
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE aliases ADD COLUMN shelfDays INTEGER")
+            }
+        }
+
+        fun build(context: Context, name: String = "larder.db"): LarderDatabase =
+            Room.databaseBuilder(context, LarderDatabase::class.java, name).addMigrations(MIGRATION_1_2).build()
     }
 }
 

@@ -50,7 +50,7 @@ class MatcherAndRulesTest {
 
     @Test fun shelfLifeFallsBack() {
         assertEquals(7, Category.PRODUCE.shelfLifeDays(Storage.FRIDGE))
-        assertEquals(240, Category.FROZEN.shelfLifeDays(Storage.FREEZER))
+        assertEquals(365, Category.FROZEN.shelfLifeDays(Storage.FREEZER))
         assertEquals(null, Category.TOOLS.shelfLifeDays(Storage.NONE))
     }
 }

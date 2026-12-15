@@ -71,14 +71,14 @@ data class EditFields(
 )
 
 fun DraftItem.toFields(purchase: LocalDate, store: String? = null) = EditFields(
-    name, brand, category, storage, qty(quantity), "%.2f".format(price), purchase, expiry, false, returnBy, warrantyUntil, "", "",
+    name, brand, category, storage, qty(quantity), "%.2f".format(price), purchase, expiry, expiryManual, returnBy, warrantyUntil, "", "",
     store.orEmpty(),
 )
 fun DraftItem.apply(f: EditFields) = copy(
     name = f.name.trim(), brand = f.brand.trim(), category = f.category,
     storage = if (f.category.kind == Kind.FOOD) f.storage else Storage.NONE,
     quantity = f.quantity.toDoubleOrNull() ?: quantity, price = f.price.toDoubleOrNull() ?: price,
-    expiry = f.expiry, returnBy = f.returnBy, warrantyUntil = f.warrantyUntil, edited = true,
+    expiry = f.expiry, expiryManual = f.expiryManual, returnBy = f.returnBy, warrantyUntil = f.warrantyUntil, edited = true,
     include = f.category != Category.FEE || include,
 )
 fun ItemEntity.toFields() = EditFields(

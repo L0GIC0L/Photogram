@@ -139,8 +139,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun save(item: ItemEntity) = viewModelScope.launch { repo.updateItem(item) }
     fun delete(item: ItemEntity) = viewModelScope.launch { repo.items.delete(item) }
     fun addManual(item: ItemEntity) = viewModelScope.launch { repo.addManual(item) }
-    fun setExpiry(item: ItemEntity, date: LocalDate) =
-        viewModelScope.launch { repo.items.upsert(item.copy(expiryDate = date, expiryEstimated = false)) }
+    fun setExpiry(item: ItemEntity, date: LocalDate) = viewModelScope.launch { repo.setExpiry(item, date) }
     fun deleteReceipt(r: ReceiptEntity, alsoItems: Boolean) = viewModelScope.launch { repo.deleteReceipt(r, alsoItems) }
 
     // ---- shopping

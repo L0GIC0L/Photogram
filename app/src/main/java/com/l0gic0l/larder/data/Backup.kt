@@ -37,7 +37,8 @@ data class BackupInfo(
 class Backup(private val context: Context, private val db: LarderDatabase) {
     companion object {
         const val DB_NAME = "larder.db"
-        const val SCHEMA = 1
+        /** The database version; a backup from an older one is upgraded when it opens. */
+        const val SCHEMA = 2
         private const val INFO = "backup.json"
         private const val STAGING = "restore_staging"
         private const val READY = "ready"

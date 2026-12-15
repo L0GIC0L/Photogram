@@ -80,6 +80,8 @@ data class AliasEntity(
     val category: Category,
     val storage: Storage,
     val updatedAt: Long = System.currentTimeMillis(),
+    /** Days from purchase to the date on the sealed package, from a date the user set or scanned. */
+    val shelfDays: Int? = null,
 )
 
 @Entity(tableName = "shopping")

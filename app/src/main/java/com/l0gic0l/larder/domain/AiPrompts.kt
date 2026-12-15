@@ -21,8 +21,10 @@ object AiPrompts {
         appendLine("Each line below is a heavily abbreviated product from a shopping receipt.")
         appendLine("For each line give: the full product name in Title Case with every abbreviation written out (keep the size),")
         appendLine("the brand if one is written or implied (empty string if none), one category, where it is normally stored at home,")
-        appendLine("and \"days\": days from purchase until the date printed on a SEALED, unopened package (not after opening).")
-        appendLine("Sealed dairy usually has 2-5 weeks, whole fresh vegetables about 1 week, raw meat 2-3 days. 0 if not food.")
+        appendLine("and \"days\": days from purchase until the date printed on the SEALED package, as a US supermarket label")
+        appendLine("typically shows it on the day it is bought: not a cautious guess, and not the time after opening.")
+        appendLine("Typical: milk 14, yogurt and sour cream 30-40, hard cheese 60, bread 7, leafy greens 7, raw meat 3-5,")
+        appendLine("bacon and hot dogs 35-45, frozen food 365. 0 if not food.")
         if (!houseBrands.isNullOrEmpty()) {
             // Only this store's initials: shorter, and "HF" can't be mistaken for another chain's brand.
             appendLine("${store ?: "This store"}'s own brands, printed as initials: " +
@@ -37,7 +39,7 @@ object AiPrompts {
         appendLine("WHL WHT BRD 20OZ -> {\"name\":\"Whole Wheat Bread 20 oz\",\"brand\":\"\",\"category\":\"BAKERY\",\"storage\":\"PANTRY\",\"days\":7}")
         appendLine("GV FRZN PEAS 12OZ -> {\"name\":\"Frozen Peas 12 oz\",\"brand\":\"Great Value\",\"category\":\"FROZEN\",\"storage\":\"FREEZER\",\"days\":365}")
         appendLine("FF GRK YGRT 32OZ -> {\"name\":\"Greek Yogurt 32 oz\",\"brand\":\"Friendly Farms\",\"category\":\"DAIRY\",\"storage\":\"FRIDGE\",\"days\":40}")
-        appendLine("GRND TRKY 93/7 -> {\"name\":\"Ground Turkey 93/7\",\"brand\":\"\",\"category\":\"POULTRY\",\"storage\":\"FRIDGE\",\"days\":2}")
+        appendLine("GRND TRKY 93/7 -> {\"name\":\"Ground Turkey 93/7\",\"brand\":\"\",\"category\":\"POULTRY\",\"storage\":\"FRIDGE\",\"days\":3}")
         appendLine("DAWN DSH SOAP -> {\"name\":\"Dish Soap\",\"brand\":\"Dawn\",\"category\":\"CLEANING\",\"storage\":\"NONE\",\"days\":0}")
         appendLine("DW 2X4X8 STUD -> {\"name\":\"2x4x8 Lumber Stud\",\"brand\":\"\",\"category\":\"TOOLS\",\"storage\":\"NONE\",\"days\":0}")
         appendLine()

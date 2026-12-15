@@ -68,8 +68,8 @@ class LarderApp : Application() {
             container.backup.finishRestore(keep = container.queue.jobs.value.flatMap { it.images }.toSet())
         }
         container.scope.launch {
-            // Shelf-life rules improved in 1.0.3: refresh estimated dates once.
-            val flag = java.io.File(filesDir, "estimates_v2")
+            // Shelf-life estimates changed (1.0.3, and 1.0.6 to follow printed dates): refresh estimated dates once.
+            val flag = java.io.File(filesDir, "estimates_v3")
             if (!flag.exists()) runCatching { container.repo.reEstimateExpiries(); flag.writeText("done") }
                 .onFailure { android.util.Log.w("Larder", "Could not refresh dates", it) }
         }
