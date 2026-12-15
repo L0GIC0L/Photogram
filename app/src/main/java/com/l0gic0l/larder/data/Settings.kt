@@ -17,7 +17,7 @@ enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK
 
 data class AppSettings(
     val modelId: String = "",
-    val useGpu: Boolean = true,
+    val useGpu: Boolean = false,
     val useAi: Boolean = true,
     val remindDays: Int = 2,
     val reminderHour: Int = 8,
@@ -45,7 +45,7 @@ class SettingsStore(private val context: Context) {
     val flow: Flow<AppSettings> = context.dataStore.data.map { p ->
         AppSettings(
             modelId = p[K.model] ?: "",
-            useGpu = p[K.gpu] ?: true,
+            useGpu = p[K.gpu] ?: false,
             useAi = p[K.ai] ?: true,
             remindDays = p[K.remind] ?: 2,
             reminderHour = p[K.hour] ?: 8,

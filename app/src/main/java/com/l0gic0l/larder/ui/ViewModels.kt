@@ -35,6 +35,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import java.io.File
 import java.time.LocalDate
@@ -194,9 +195,16 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
     val state = _state.asStateFlow()
     private var nextKey = 10_000L
 
+    /** The running scan. Only one runs at a time: OCR and the AI model are both heavy native code. */
+    private var job: kotlinx.coroutines.Job? = null
+    @Volatile private var skipAi = false
+
     fun process(uris: List<Uri>) {
+        val previous = job
+        skipAi = false
         _state.value = ScanState(busy = true, step = "Saving scan")
-        viewModelScope.launch {
+        job = viewModelScope.launch {
+            previous?.cancelAndJoin()
             try {
                 val paths = c.repo.persistImages(uris)
                 _state.update { it.copy(images = paths, step = "Reading text") }
@@ -213,13 +221,15 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                     _state.update { it.copy(busy = false, error = "No priced lines found. Try a flatter, brighter photo, or add items by hand.") }
                     return@launch
                 }
-                val drafts = c.enricher.enrich(parsed.store, parsed.lines, date) { p ->
+                val drafts = c.enricher.enrich(parsed.store, parsed.lines, date, onProgress = { p ->
                     when (p) {
                         is Enricher.Progress.Step -> _state.update { it.copy(step = p.label) }
                         is Enricher.Progress.Ai -> _state.update { it.copy(aiProgress = p.done to p.total) }
                     }
-                }
-                _state.update { it.copy(drafts = drafts, busy = false, step = "") }
+                }, skipAi = { skipAi })
+                _state.update { it.copy(drafts = drafts, busy = false, step = "", aiProgress = null) }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
             } catch (t: Throwable) {
                 _state.update { it.copy(busy = false, error = t.message ?: "Scan failed") }
             }
@@ -243,7 +253,18 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         ))
     }
     fun remove(d: DraftItem) = _state.update { s -> s.copy(drafts = s.drafts.filterNot { it.key == d.key }) }
-    fun reset() { _state.value = ScanState() }
+    /** Stop asking the AI; lines it hasn't reached keep the rule-based guess. */
+    fun skipAi() {
+        skipAi = true
+        c.llm.cancelCurrent()
+        _state.update { it.copy(step = "Finishing without AI") }
+    }
+
+    fun reset() {
+        job?.cancel()
+        job = null
+        _state.value = ScanState()
+    }
 
     @androidx.annotation.VisibleForTesting
     internal fun showForPreview(s: ScanState) { _state.value = s }

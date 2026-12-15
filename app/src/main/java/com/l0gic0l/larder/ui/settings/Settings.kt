@@ -83,7 +83,7 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
             )
             ModelCatalog.options.forEach { opt -> ModelCard(vm, opt, s, dl) }
             Toggle("Use AI when scanning", "Off = catalogue + rules only (instant, less accurate on odd lines)", s.useAi, vm::setAi)
-            Toggle("Use the GPU", "Faster on most phones. Turn off if the model fails to load.", s.useGpu, vm::setGpu)
+            Toggle("Use the GPU (experimental)", "The first load can take several minutes while the GPU code compiles. CPU is the reliable choice.", s.useGpu, vm::setGpu)
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Column(Modifier.padding(16.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(

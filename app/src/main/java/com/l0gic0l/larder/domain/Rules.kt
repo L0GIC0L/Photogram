@@ -49,7 +49,7 @@ object Abbreviations {
         "SCE" to "sauce", "SAU" to "sauce", "SAUC" to "sauce", "MAYO" to "mayonnaise", "KETCH" to "ketchup", "KTCHP" to "ketchup",
         "MUST" to "mustard", "MSTRD" to "mustard", "DRSG" to "dressing", "DRSNG" to "dressing", "RANCH" to "ranch",
         "PB" to "peanut butter", "PNT" to "peanut", "JLY" to "jelly", "JAM" to "jam", "HNY" to "honey", "SYRP" to "syrup",
-        "SYR" to "syrup", "SLSA" to "salsa", "BNS" to "beans", "BEAN" to "beans", "SOUP" to "soup", "SP" to "soup",
+        "GF" to "gluten free", "SYR" to "syrup", "SLSA" to "salsa", "BNS" to "beans", "BEAN" to "beans", "SOUP" to "soup", "SP" to "soup",
         "BRTH" to "broth", "STCK" to "stock", "CND" to "canned", "VEG" to "vegetables", "VEGG" to "vegetables",
         "OIL" to "oil", "OLV" to "olive", "EVOO" to "extra virgin olive oil", "VNGR" to "vinegar", "VIN" to "vinegar",
         "SLT" to "salt", "PEPPR" to "pepper", "SEAS" to "seasoning", "SSNG" to "seasoning", "CINN" to "cinnamon",
@@ -92,12 +92,17 @@ object Abbreviations {
         var text = raw.uppercase()
         for ((re, rep) in phrases) text = re.replace(text, rep)
         val toks = tokenize(text)
-        return toks.isNotEmpty() && toks.all { t -> t in map || t.any(Char::isDigit) || t.lowercase() in plainWords }
+        fun plain(w: String) = w in plainWords || w.removeSuffix("s") in plainWords || w.removeSuffix("es") in plainWords
+        return toks.isNotEmpty() && toks.all { t -> t in map || t.any(Char::isDigit) || plain(t.lowercase()) }
     }
 
     /** Full words that show up unabbreviated on receipts. */
     private val plainWords: Set<String> by lazy {
-        map.values.flatMap { it.split(' ') }.toSet() + setOf("organic", "fresh", "large", "small", "family", "pack", "value", "original")
+        map.values.flatMap { it.split(' ') }.toSet() + CategoryRules.vocabulary + setOf(
+            "organic", "fresh", "large", "small", "family", "pack", "value", "original", "mini", "baby", "flat", "leaf",
+            "peeled", "whole", "sliced", "shredded", "diced", "chopped", "assorted", "gourmet", "medley", "sweet", "red",
+            "green", "yellow", "white", "golden", "plain", "classic", "natural", "seedless", "boneless", "skinless",
+        )
     }
 
     fun tokenize(raw: String): List<String> =
@@ -105,6 +110,11 @@ object Abbreviations {
 }
 
 object CategoryRules {
+    /** Every word the rules below recognise: they're real words, not receipt abbreviations. */
+    val vocabulary: Set<String> by lazy {
+        rules.flatMap { (re, _) -> Regex("[a-z]{3,}").findAll(re.pattern.replace("(?:", " ")).map { it.value }.toList() }.toSet() - setOf("bes")
+    }
+
     /** Ordered: first matching rule wins, so specific phrases come before generic words. */
     private val rules: List<Pair<Regex, Category>> = listOf(
         "bag fee|bottle deposit|deposit|crv|bag charge|coupon|discount|savings" to Category.FEE,
@@ -131,12 +141,12 @@ object CategoryRules {
         "flour|sugar|baking|yeast|vanilla|cocoa|chocolate chips|frosting" to Category.BAKING,
         "salt|seasoning|cinnamon|paprika|cumin|spice|oregano|basil" to Category.SPICES,
         "oil|vinegar|cooking spray" to Category.OILS,
-        "beans|soup|broth|stock|canned|tomato paste|diced tomatoes|tuna|chili" to Category.CANNED,
+        "beans|soup|broth|stock|canned|tomato paste|diced tomatoes|tuna|chili|applesauce|apple sauce|fruit cups|mandarin oranges" to Category.CANNED,
         "coffee|tea|espresso|coffee pods" to Category.COFFEE_TEA,
         "beer|wine|vodka|whiskey|seltzer hard|cider hard" to Category.ALCOHOL,
         "juice|soda|water|sparkling|seltzer|lemonade|drink|gatorade|kombucha" to Category.BEVERAGES,
-        "chips|pretzels|crackers|cookies|chocolate|candy|popcorn|nuts|almonds|bars|snack|gummies|trail mix|oreo" to Category.SNACKS,
-        "toilet paper|paper towels|napkins|tissue|foil|plastic wrap|zipper bags|trash|bags|plates|cups" to Category.PAPER,
+        "chips|pretzels|crackers|cookies|chocolate|candy|popcorn|popz|nuts|almonds|bars|snack|gummies|trail mix|oreo" to Category.SNACKS,
+        "toilet paper|paper towels|napkins|tissue|foil|plastic wrap|parchment|zipper bags|trash|bags|plates|cups|qt gal bag|quart gallon bag|gallon bag|quart bag|storage bag|freezer bag|sandwich bag|zipper bag" to Category.PAPER,
         "detergent|laundry|dish|bleach|cleaner|wipes|sponge|dryer sheets|fabric softener|disinfect" to Category.CLEANING,
         "shampoo|conditioner|toothpaste|toothbrush|deodorant|lotion|razor|soap|body wash|floss|sunscreen|cosmetic|makeup" to Category.PERSONAL_CARE,
         "vitamin|ibuprofen|acetaminophen|tylenol|advil|allergy|bandage|cough|medicine|antacid|first aid" to Category.HEALTH,

@@ -13,7 +13,10 @@ import com.google.ai.edge.litertlm.Message
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
 import com.l0gic0l.larder.data.SettingsStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -96,14 +99,38 @@ class LlmService(
         thinkingConfig = ThinkingConfig(enableThinking = false),
     )
 
-    /** One-shot completion. */
-    suspend fun complete(system: String, prompt: String, temperature: Double = 0.1): String = lock.withLock {
+    /** The conversation currently generating, so it can be stopped from another thread. */
+    @Volatile private var active: Conversation? = null
+
+    /**
+     * One-shot completion, capped at [maxTokens] of output.
+     *
+     * Cancelling the calling coroutine stops the native generation (via cancelProcess) and waits
+     * for it to unwind, so no model work keeps running behind the user's back.
+     */
+    suspend fun complete(system: String, prompt: String, temperature: Double = 0.1, maxTokens: Int? = null): String = lock.withLock {
         val e = ensureEngine()
-        withContext(Dispatchers.Default) {
-            e.createConversation(config(system, temperature)).use { conv ->
-                cleanup(text(conv.sendMessage(prompt)))
+        val conv = e.createConversation(config(system, temperature))
+        active = conv
+        try {
+            coroutineScope {
+                val work = async(Dispatchers.Default) { conv.sendMessage(prompt, emptyMap(), null, null, null, maxTokens) }
+                try {
+                    cleanup(text(work.await()))
+                } catch (c: CancellationException) {
+                    runCatching { conv.cancelProcess() }
+                    throw c
+                }
             }
+        } finally {
+            active = null
+            conv.close()
         }
+    }
+
+    /** Stops whatever the model is generating right now; the caller sees an error and falls back. */
+    fun cancelCurrent() {
+        runCatching { active?.cancelProcess() }
     }
 
     /** Streaming completion for chat. Emits the full text so far each time. */

@@ -36,6 +36,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -109,7 +110,7 @@ fun ReviewScreen(vm: ScanViewModel, onClose: () -> Unit, onSaved: () -> Unit) {
         },
     ) { pad ->
         when {
-            s.busy -> Working(s, Modifier.padding(pad))
+            s.busy -> Working(s, Modifier.padding(pad), onSkipAi = vm::skipAi)
             else -> Row(Modifier.fillMaxSize().padding(pad)) {
                 if (wide && s.images.isNotEmpty()) {
                     // Unfolded: receipt on the left, items on the right.
@@ -156,7 +157,7 @@ fun ReviewScreen(vm: ScanViewModel, onClose: () -> Unit, onSaved: () -> Unit) {
 }
 
 @Composable
-private fun Working(s: ScanState, modifier: Modifier) {
+private fun Working(s: ScanState, modifier: Modifier, onSkipAi: () -> Unit) {
     Column(modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         CircularProgressIndicator(Modifier.size(56.dp))
         Spacer(Modifier.height(24.dp))
@@ -165,7 +166,9 @@ private fun Working(s: ScanState, modifier: Modifier) {
             Spacer(Modifier.height(16.dp))
             LinearProgressIndicator(progress = { if (total == 0) 0f else done.toFloat() / total }, modifier = Modifier.width(220.dp))
             Spacer(Modifier.height(8.dp))
-            Text("Decoding $total unfamiliar line${if (total == 1) "" else "s"} on-device", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Decoded $done of $total unfamiliar line${if (total == 1) "" else "s"} on-device", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(16.dp))
+            OutlinedButton(onClick = onSkipAi) { Text("Skip AI, use quick guesses") }
         }
         if (s.store.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text("${s.store} · ${s.date.long()}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }

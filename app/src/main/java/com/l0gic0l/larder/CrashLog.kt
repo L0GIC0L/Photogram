@@ -46,11 +46,14 @@ object CrashLog {
             return null
         }
         val kind = if (last.reason == ApplicationExitInfo.REASON_ANR) "App froze (ANR)" else "Native crash"
-        // The trace is a binary tombstone (native) or text (ANR); keep the readable parts.
+        // Native: a binary tombstone, decoded to the crashing thread's stack. ANR: plain text.
         val trace = runCatching {
             last.traceInputStream?.use { s ->
-                val text = String(s.readBytes(), Charsets.ISO_8859_1)
-                Regex("[\\x20-\\x7E\\n\\t]{6,}").findAll(text).map { it.value.trim() }.filter { it.isNotBlank() }.take(400).joinToString("\n")
+                val bytes = s.readBytes()
+                (if (last.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) Tombstone.decode(bytes) else null)
+                    ?: String(bytes, Charsets.ISO_8859_1).let { text ->
+                        Regex("[\\x20-\\x7E\\n\\t]{6,}").findAll(text).map { it.value.trim() }.filter { it.isNotBlank() }.take(400).joinToString("\n")
+                    }
             }
         }.getOrNull().orEmpty()
         return header(Instant.ofEpochMilli(last.timestamp)) + "$kind: ${last.description ?: "no description"}\n\n$trace"
