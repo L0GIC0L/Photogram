@@ -2,6 +2,8 @@ package com.l0gic0l.larder.ui
 
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Kitchen
@@ -114,7 +117,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
 
 @Composable
 fun LarderRoot(
-    main: MainViewModel, scan: ScanViewModel, settings: AppSettings, sharedImage: MutableState<Uri?>,
+    main: MainViewModel, scan: ScanViewModel, settings: AppSettings, shared: MutableState<List<Uri>>,
     openQueue: MutableState<Boolean> = remember { mutableStateOf(false) },
 ) {
     val nav = rememberNavController()
@@ -126,12 +129,33 @@ fun LarderRoot(
         showReview()
     }
     val openJob: (String) -> Unit = { id -> scan.open(id); showReview() }
-    LaunchedEffect(sharedImage.value) {
-        sharedImage.value?.let { uri ->
-            sharedImage.value = null
-            scan.process(listOf(uri))
-            showReview()
+    // Several photos: separate receipts, or one long receipt in parts? PDFs are each a receipt.
+    var askHowMany by remember { mutableStateOf<List<Uri>?>(null) }
+    val importFiles: (List<Uri>) -> Unit = { uris ->
+        when {
+            uris.size == 1 -> { scan.process(uris); showReview() }
+            uris.none(scan::isPdf) -> askHowMany = uris
+            else -> { scan.importSeparately(uris); showReview() }
         }
+    }
+    val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) importFiles(uris)
+    }
+    val pickFiles = { importLauncher.launch(arrayOf("image/*", "application/pdf")) }
+    LaunchedEffect(shared.value) {
+        shared.value.takeIf { it.isNotEmpty() }?.let { uris ->
+            shared.value = emptyList()
+            importFiles(uris)
+        }
+    }
+    askHowMany?.let { uris ->
+        AlertDialog(
+            onDismissRequest = { askHowMany = null },
+            title = { Text("${uris.size} photos") },
+            text = { Text("Are these separate receipts, or one long receipt photographed in parts (top to bottom)?") },
+            confirmButton = { TextButton({ askHowMany = null; scan.importSeparately(uris); showReview() }) { Text("Separate receipts") } },
+            dismissButton = { TextButton({ askHowMany = null; scan.process(uris); showReview() }) { Text("One long receipt") } },
+        )
     }
     // Tapped "ready to check": open the oldest receipt waiting for a look.
     LaunchedEffect(openQueue.value) {
@@ -145,7 +169,7 @@ fun LarderRoot(
         composable("home") {
             Home(
                 main = main, settings = settings, scan = scan,
-                onScan = scanLauncher, onOpenJob = openJob,
+                onScan = scanLauncher, onImport = pickFiles, onOpenJob = openJob,
                 onSettings = { nav.navigate("settings") },
                 onChat = { prompt -> nav.navigate("chat?q=" + URLEncoder.encode(prompt ?: "", "UTF-8")) },
             )
@@ -167,6 +191,7 @@ private fun Home(
     settings: AppSettings,
     scan: ScanViewModel,
     onScan: () -> Unit,
+    onImport: () -> Unit,
     onOpenJob: (String) -> Unit,
     onSettings: () -> Unit,
     onChat: (String?) -> Unit,
@@ -265,6 +290,7 @@ private fun Home(
         main,
         onDismiss = { adding = false },
         onScanReceipt = { adding = false; onScan() },
+        onImport = { adding = false; onImport() },
         onPick = { seed -> adding = false; editorSeed = seed },
     )
     editorSeed?.let { seed ->
@@ -395,7 +421,7 @@ private fun SearchResults(main: MainViewModel, onOpen: (Long) -> Unit) {
 }
 
 @Composable
-private fun AddSheet(main: MainViewModel, onDismiss: () -> Unit, onScanReceipt: () -> Unit, onPick: (EditFields) -> Unit) {
+private fun AddSheet(main: MainViewModel, onDismiss: () -> Unit, onScanReceipt: () -> Unit, onImport: () -> Unit, onPick: (EditFields) -> Unit) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf("") }
@@ -417,6 +443,12 @@ private fun AddSheet(main: MainViewModel, onDismiss: () -> Unit, onScanReceipt: 
                 leadingContent = { Icon(Icons.Filled.DocumentScanner, null) },
                 headlineContent = { Text("Scan a receipt") },
                 supportingContent = { Text("Up to 5 pages, or import a photo") },
+            )
+            ListItem(
+                modifier = Modifier.clickable(onClick = onImport),
+                leadingContent = { Icon(Icons.Filled.FileOpen, null) },
+                headlineContent = { Text("Import photos or a PDF") },
+                supportingContent = { Text("Receipt photos you already took, or an emailed e-receipt") },
             )
             ListItem(
                 modifier = Modifier.clickable {

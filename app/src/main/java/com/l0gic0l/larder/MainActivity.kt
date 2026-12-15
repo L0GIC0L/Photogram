@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.core.content.IntentCompat
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -40,8 +41,8 @@ class MainActivity : ComponentActivity() {
     private val main: MainViewModel by viewModels()
     private val scan: ScanViewModel by viewModels()
 
-    /** An image shared into the app from Photos / Files: scan it as a receipt. */
-    private val sharedImage = mutableStateOf<Uri?>(null)
+    /** Photos or PDFs shared into the app from Photos, Files or email: read them as receipts. */
+    private val shared = mutableStateOf<List<Uri>>(emptyList())
 
     /** Report from the previous run's crash, shown once so it can be copied or shared. */
     private val crashReport = mutableStateOf<String?>(null)
@@ -58,7 +59,7 @@ class MainActivity : ComponentActivity() {
             val settings by main.settings.collectAsStateWithLifecycle()
             val s = settings ?: return@setContent
             LarderTheme(mode = s.theme, dynamic = s.dynamicColor) {
-                LarderRoot(main = main, scan = scan, settings = s, sharedImage = sharedImage, openQueue = openQueue)
+                LarderRoot(main = main, scan = scan, settings = s, shared = shared, openQueue = openQueue)
                 crashReport.value?.let { report ->
                     CrashDialog(report) { CrashLog.clear(this); crashReport.value = null }
                 }
@@ -77,11 +78,14 @@ class MainActivity : ComponentActivity() {
             openQueue.value = true
             com.l0gic0l.larder.data.ScanWorker.clearReadyNotice(this)
         }
-        if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true) {
-            @Suppress("DEPRECATION")
-            val uri = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-            else intent.getParcelableExtra(Intent.EXTRA_STREAM) as? Uri
-            sharedImage.value = uri
+        val uris = when (intent?.action) {
+            Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))
+            Intent.ACTION_SEND_MULTIPLE -> IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java).orEmpty()
+            else -> emptyList()
+        }
+        if (uris.isNotEmpty()) {
+            intent?.action = null // a configuration change mustn't import them again
+            shared.value = uris
         }
     }
 }

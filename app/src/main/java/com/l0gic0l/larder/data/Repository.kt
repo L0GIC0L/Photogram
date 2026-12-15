@@ -1,7 +1,11 @@
 package com.l0gic0l.larder.data
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import androidx.room.withTransaction
 import com.l0gic0l.larder.domain.Category
 import com.l0gic0l.larder.domain.ItemStatus
@@ -17,20 +21,65 @@ class Repository(
     private val context: Context,
     val db: LarderDatabase,
 ) {
+    companion object {
+        /** A receipt is a page or two; anything longer is likely the wrong file. */
+        const val MAX_PDF_PAGES = 10
+    }
+
     val items get() = db.items()
     val receipts get() = db.receipts()
     val shopping get() = db.shopping()
     val aliases get() = db.aliases()
 
-    /** Copies scanner output (temporary URIs) into app storage so the receipt image stays available. */
+    /**
+     * Copies scanner output, shared photos or PDF receipts (temporary URIs) into app storage so the
+     * receipt image stays available. A PDF becomes one image per page.
+     */
     suspend fun persistImages(uris: List<Uri>): List<String> = withContext(Dispatchers.IO) {
         val dir = File(context.filesDir, "receipts").apply { mkdirs() }
-        uris.mapNotNull { uri ->
+        uris.flatMap { uri ->
             runCatching {
-                val f = File(dir, "${UUID.randomUUID()}.jpg")
-                context.contentResolver.openInputStream(uri)!!.use { input -> f.outputStream().use { input.copyTo(it) } }
-                f.absolutePath
-            }.getOrNull()
+                if (isPdf(uri)) renderPdf(uri, dir)
+                else {
+                    val f = File(dir, "${UUID.randomUUID()}.jpg")
+                    context.contentResolver.openInputStream(uri)!!.use { input -> f.outputStream().use { input.copyTo(it) } }
+                    listOf(f.absolutePath)
+                }
+            }.onFailure { android.util.Log.w("Larder", "Couldn't import $uri", it) }.getOrDefault(emptyList())
+        }
+    }
+
+    fun isPdf(uri: Uri): Boolean = context.contentResolver.getType(uri) == "application/pdf" ||
+        runCatching {
+            context.contentResolver.openInputStream(uri)!!.use { s -> ByteArray(5).also { s.read(it) }.decodeToString() == "%PDF-" }
+        }.getOrDefault(false)
+
+    /** Each page of a PDF (an emailed e-receipt) as a white-backed image at about 200 dpi, for the OCR. */
+    private fun renderPdf(uri: Uri, dir: File): List<String> {
+        // PdfRenderer needs a seekable file; shared content often isn't one.
+        val tmp = File(context.cacheDir, "import-${UUID.randomUUID()}.pdf")
+        try {
+            context.contentResolver.openInputStream(uri)!!.use { input -> tmp.outputStream().use { input.copyTo(it) } }
+            return ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY).use { fd ->
+                PdfRenderer(fd).use { pdf ->
+                    (0 until minOf(pdf.pageCount, MAX_PDF_PAGES)).map { i ->
+                        pdf.openPage(i).use { page ->
+                            val scale = minOf(200f / 72f, 8000f / maxOf(page.width, page.height))
+                            val bmp = Bitmap.createBitmap(
+                                (page.width * scale).toInt().coerceAtLeast(1), (page.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888,
+                            )
+                            bmp.eraseColor(Color.WHITE)
+                            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                            val f = File(dir, "${UUID.randomUUID()}.jpg")
+                            f.outputStream().use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+                            bmp.recycle()
+                            f.absolutePath
+                        }
+                    }
+                }
+            }
+        } finally {
+            tmp.delete()
         }
     }
 

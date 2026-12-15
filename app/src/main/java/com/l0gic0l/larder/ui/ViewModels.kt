@@ -229,10 +229,23 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = ScanState(busy = true, step = "Saving scan")
         watch = viewModelScope.launch {
             val id = c.queue.enqueue(uris)
-            if (id == null) _state.value = ScanState(error = "Couldn't save the scanned pages. Please try again.", failed = true)
+            if (id == null) _state.value = ScanState(error = "Couldn't open that. Photos and PDF receipts work; a PDF with a password doesn't.", failed = true)
             else open(id)
         }
     }
+
+    /** Queue each file (photo or PDF) as its own receipt, and show the first. */
+    fun importSeparately(uris: List<Uri>) {
+        watch?.cancel()
+        _state.value = ScanState(busy = true, step = "Saving ${uris.size} receipts")
+        watch = viewModelScope.launch {
+            val ids = uris.mapNotNull { c.queue.enqueue(listOf(it)) }
+            if (ids.isEmpty()) _state.value = ScanState(error = "Couldn't open those files. Photos and PDFs work.", failed = true)
+            else open(ids.first())
+        }
+    }
+
+    fun isPdf(uri: Uri) = c.repo.isPdf(uri)
 
     /** Show a queued receipt: live progress while it is read, then its items to check. */
     fun open(id: String) {

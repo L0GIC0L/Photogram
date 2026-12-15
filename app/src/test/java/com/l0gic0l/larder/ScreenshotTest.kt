@@ -111,7 +111,7 @@ abstract class ScreensBase {
         val scan = ScanViewModel(app)
         compose.setContent {
             val s = main.settings.collectAsStateWithLifecycle().value ?: return@setContent
-            LarderTheme(mode = s.theme, dynamic = false) { LarderRoot(main, scan, s, mutableStateOf(null)) }
+            LarderTheme(mode = s.theme, dynamic = false) { LarderRoot(main, scan, s, mutableStateOf(emptyList())) }
         }
         compose.waitForIdle()
         Thread.sleep(400); compose.waitForIdle()
