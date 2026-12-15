@@ -53,7 +53,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        handleShare(intent)
+        // When Android brings the app back after closing it in the background, it hands over the
+        // original intent again: that share was already read the first time.
+        if (savedInstanceState == null) handleShare(intent)
         crashReport.value = runCatching { CrashLog.pending(this) }.getOrNull()
         setContent {
             val settings by main.settings.collectAsStateWithLifecycle()
@@ -84,7 +86,7 @@ class MainActivity : ComponentActivity() {
             else -> emptyList()
         }
         if (uris.isNotEmpty()) {
-            intent?.action = null // a configuration change mustn't import them again
+            intent?.action = null // nor read again by a configuration change
             shared.value = uris
         }
     }

@@ -1,0 +1,216 @@
+package com.l0gic0l.larder
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Bundle
+import android.os.Looper
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performImeAction
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.lifecycle.ViewModelProvider
+import androidx.work.Configuration
+import androidx.work.WorkManager
+import com.l0gic0l.larder.data.ItemEntity
+import com.l0gic0l.larder.data.MatchSource
+import com.l0gic0l.larder.domain.Category
+import com.l0gic0l.larder.domain.ItemStatus
+import com.l0gic0l.larder.domain.Storage
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import java.io.File
+import java.time.LocalDate
+
+/** The app's main journeys, driven through the real activity and screens. */
+@RunWith(RobolectricTestRunner::class)
+@Config(qualifiers = "w411dp-h797dp-port-420dpi")
+class FlowsTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    private val app get() = ApplicationProvider.getApplicationContext<LarderApp>()
+
+    @Before fun fresh(): Unit = runBlocking {
+        // AndroidX keeps one view-model factory per process, holding the first Application it saw. A phone
+        // has one Application; Robolectric makes one per test, so forget the old one.
+        ViewModelProvider.AndroidViewModelFactory::class.java.getDeclaredField("_instance").apply { isAccessible = true }.set(null, null)
+        // Scans are queued with WorkManager; here nothing should actually run them.
+        runCatching { WorkManager.initialize(app, Configuration.Builder().setExecutor { }.build()) }
+        withContext(Dispatchers.IO) { app.container.db.clearAllTables() }
+        app.container.queue.jobs.value.forEach { app.container.queue.remove(it.id, deleteImages = true) }
+        app.container.settings.setOnboarded()
+        app.container.settings.setOnlineBarcodes(false)
+    }
+
+    @After fun tidy() : Unit = fresh()
+
+    /** What's on screen, for a failing step. */
+    private fun dump(): String = compose.onAllNodes(androidx.compose.ui.test.isRoot()).fetchSemanticsNodes().joinToString("\n---\n") { root ->
+        fun walk(n: androidx.compose.ui.semantics.SemanticsNode, depth: Int): String {
+            val c = n.config
+            val text = c.getOrNull(SemanticsProperties.Text)?.joinToString { it.text }
+            val desc = c.getOrNull(SemanticsProperties.ContentDescription)?.joinToString()
+            val edit = c.getOrNull(SemanticsProperties.EditableText)?.text
+            val me = listOfNotNull(text?.let { "text=$it" }, desc?.let { "desc=$it" }, edit?.let { "edit=$it" }).joinToString(" ")
+            return (if (me.isNotBlank()) "  ".repeat(depth) + me + "\n" else "") + n.children.joinToString("") { walk(it, depth + 1) }
+        }
+        walk(root, 0)
+    }
+
+    private fun waitUntil(what: String, timeout: Long = 10_000, condition: () -> Boolean) {
+        try { compose.waitUntil(timeout, condition) } catch (e: Throwable) {
+            throw AssertionError("Waited for $what (${e.javaClass.simpleName}: ${e.message?.take(300)}). On screen:\n" + dump(), e)
+        }
+    }
+
+    private fun waitForText(text: String, timeout: Long = 10_000) =
+        waitUntil("\"$text\"", timeout) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun click(text: String) {
+        waitForText(text)
+        compose.onAllNodesWithText(text, substring = true).onFirst().performClick()
+        compose.waitForIdle()
+    }
+
+    private fun clickIcon(description: String) {
+        waitUntil("icon $description") { compose.onAllNodesWithContentDescription(description).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithContentDescription(description).onFirst().performClick()
+        compose.waitForIdle()
+    }
+
+    /** Lets time pass on the simulated main thread (search waits for typing to pause). */
+    private fun pause(ms: Long) {
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ms))
+        compose.waitForIdle()
+    }
+
+    private fun items() = runBlocking { withContext(Dispatchers.IO) { app.container.db.items().everything() } }
+
+    private fun photo(name: String): Uri {
+        val f = File(app.cacheDir, name)
+        f.outputStream().use { Bitmap.createBitmap(40, 60, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.JPEG, 80, it) }
+        return Uri.fromFile(f)
+    }
+
+    @Test fun addSomethingByHandThenUseItUp() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            clickIcon("Add item")
+            compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput("Maple Pecan Granola")
+            click("Type it in")
+            waitForText("Save")
+            click("Save")
+            waitUntil("the item saved") { items().isNotEmpty() }
+            val saved = items().single()
+            assertEquals("Maple Pecan Granola", saved.name)
+            assertEquals(ItemStatus.ACTIVE, saved.status)
+            assertTrue(saved.category.isFood)
+
+            click("Maple Pecan Granola")
+            click("Used up")
+            waitUntil("marked used") { items().single().status == ItemStatus.USED }
+
+            // Used up and not bought again: suggested for the shopping list.
+            click("List")
+            waitForText("Maple Pecan Granola")
+        }
+    }
+
+    @Test fun shoppingListAddAndTickOff() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            click("List")
+            val field = compose.onAllNodes(hasSetTextAction()).onFirst()
+            field.performTextInput("Coffee beans")
+            field.performImeAction()
+            waitForText("Coffee beans")
+            waitUntil("added to the list") {
+                runBlocking { withContext(Dispatchers.IO) { app.container.db.shopping().findOpen("Coffee beans") } } != null
+            }
+        }
+    }
+
+    @Test fun searchFindsWhatYouOwn() {
+        runBlocking {
+            withContext(Dispatchers.IO) {
+                app.container.db.items().insert(
+                    ItemEntity(
+                        name = "Cordless Drill", brand = "Ryobi", category = Category.TOOLS, storage = Storage.NONE, quantity = 1.0,
+                        price = 99.0, purchaseDate = LocalDate.now(), store = "Home Depot", source = MatchSource.MANUAL,
+                    ),
+                )
+            }
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            clickIcon("Search")
+            compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput("drill")
+            pause(300)
+            waitForText("Cordless Drill")
+        }
+    }
+
+    @Test fun onlineLookupSwitchIsSaved() {
+        ActivityScenario.launch(MainActivity::class.java).use {
+            clickIcon("Settings")
+            waitForText("Look up unknown barcodes online")
+            compose.onAllNodesWithText("Look up unknown barcodes online", substring = true).onFirst().performScrollTo()
+            compose.waitForIdle()
+            // The switch at the end of the same row.
+            val row = compose.onAllNodesWithText("Look up unknown barcodes online", substring = true).fetchSemanticsNodes().first().boundsInRoot
+            val switches = compose.onAllNodes(androidx.compose.ui.test.isToggleable())
+            val index = switches.fetchSemanticsNodes().indexOfFirst { it.boundsInRoot.center.y in row.top..row.bottom }
+            assertTrue("no switch on the row", index >= 0)
+            switches[index].performClick()
+            compose.waitForIdle()
+            waitUntil("switch saved") { runBlocking { app.container.settings.current().onlineBarcodes } }
+        }
+    }
+
+    @Test fun twoSharedPhotosAskHowToReadThem() {
+        val before = app.container.queue.jobs.value.size
+        val share = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_SEND_MULTIPLE).setType("image/jpeg")
+            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(photo("a.jpg"), photo("b.jpg")))
+        ActivityScenario.launch<MainActivity>(share).use {
+            waitForText("2 photos")
+            click("Separate receipts")
+            waitUntil("two receipts queued") { app.container.queue.jobs.value.size == before + 2 }
+        }
+    }
+
+    @Test fun aSharedPhotoIsNotImportedAgainWhenAndroidRecreatesTheApp() {
+        val share = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_SEND).setType("image/jpeg")
+            .putExtra(Intent.EXTRA_STREAM, photo("c.jpg"))
+        // Let the simulated clock run so the screen draws its frames, and background reads finish.
+        fun settle() = repeat(30) { compose.waitForIdle(); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50)); Thread.sleep(20) }
+        // First arrival: imported.
+        val first = Robolectric.buildActivity(MainActivity::class.java, Intent(share)).setup()
+        settle()
+        assertEquals(1, app.container.queue.jobs.value.size)
+        first.pause().stop().destroy()
+        // Coming back after Android closed the app in the background: the same intent again, with saved state.
+        val again = Robolectric.buildActivity(MainActivity::class.java, Intent(share)).setup(Bundle())
+        settle()
+        assertEquals(1, app.container.queue.jobs.value.size)
+        again.pause().stop().destroy()
+    }
+}
