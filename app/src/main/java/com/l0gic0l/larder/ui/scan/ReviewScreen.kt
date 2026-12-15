@@ -176,7 +176,7 @@ fun ReviewScreen(vm: ScanViewModel, onClose: () -> Unit, onSaved: () -> Unit, on
     editing?.let { d ->
         ItemEditorDialog(
             title = if (d.raw.isBlank()) "Add item" else d.raw,
-            initial = d.toFields(s.date), showDetails = false,
+            initial = d.toFields(s.date, s.store), showDetails = false,
             onDismiss = { if (d.name.isBlank()) vm.remove(d); editing = null },
             onSave = { f -> vm.update(d.apply(f)); editing = null },
         )

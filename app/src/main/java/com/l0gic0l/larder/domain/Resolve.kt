@@ -14,12 +14,13 @@ data class Resolved(
 
 object Resolve {
     /** Offline guess from abbreviations + keyword rules (no catalogue, no AI). */
-    fun fromRules(raw: String): Resolved {
-        val expanded = Abbreviations.expand(ProductMatcher.stripBrandAbbrev(raw))
+    fun fromRules(raw: String, store: StoreInfo? = null): Resolved {
+        val stripped = ProductMatcher.stripBrandAbbrev(raw, store)
+        val expanded = Abbreviations.expand(stripped)
         val cat = CategoryRules.categorize(expanded) ?: Category.OTHER
         return Resolved(
-            titleCase(expanded), ProductMatcher.brandFromAbbrev(raw) ?: "", cat, storageFor(cat, null),
-            fullyExpanded = Abbreviations.fullyKnown(ProductMatcher.stripBrandAbbrev(raw)),
+            titleCase(expanded), ProductMatcher.brandFromAbbrev(raw, store) ?: "", cat, storageFor(cat, null),
+            fullyExpanded = Abbreviations.fullyKnown(stripped),
         )
     }
 

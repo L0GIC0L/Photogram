@@ -15,6 +15,9 @@ import com.l0gic0l.larder.domain.ProductMatcher
 import com.l0gic0l.larder.domain.Resolve
 import com.l0gic0l.larder.domain.Resolved
 import com.l0gic0l.larder.domain.Storage
+import com.l0gic0l.larder.domain.StoreInfo
+import com.l0gic0l.larder.domain.Stores
+import com.l0gic0l.larder.domain.MatchResult
 import java.time.LocalDate
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
@@ -46,11 +49,11 @@ fun estimateExpiry(category: Category, storage: Storage, from: LocalDate, name: 
 fun defaultStorageFor(name: String, category: Category): Storage =
     ShelfLife.preferredStorage(name, category) ?: category.defaultStorage
 
-fun DraftItem.withCategory(c: Category, purchase: LocalDate): DraftItem {
+fun DraftItem.withCategory(c: Category, purchase: LocalDate, store: String? = null): DraftItem {
     val st = if (c.kind == Kind.FOOD) (if (storage == Storage.NONE) defaultStorageFor(name, c) else storage) else Storage.NONE
     return copy(
         category = c, storage = st, expiry = estimateExpiry(c, st, purchase, name),
-        returnBy = c.returnDays?.let { purchase.plusDays(it.toLong()) },
+        returnBy = Stores.returnDays(store, c, brand)?.let { purchase.plusDays(it.toLong()) },
         warrantyUntil = c.warrantyDays?.let { purchase.plusDays(it.toLong()) },
         include = c != Category.FEE, edited = true,
     )
@@ -77,9 +80,14 @@ class Enricher(
         skipAi: () -> Boolean = { false },
     ): List<DraftItem> {
         onProgress(Progress.Step("Matching products"))
-        val matcher: ProductMatcher = catalog.matcher()
+        val chain = Stores.find(store)
+        // The store's own catalogue; for a store without one, only barcodes are looked up (a name
+        // match against another chain's products would bring the wrong brand).
+        val matcher: ProductMatcher? = catalog.matcher(chain)
+        val threshold = if (chain?.readableNames == true) 0.62 else 0.7
         // Undo OCR word splits ("Whi te Rice") before matching; the review screen still shows the OCR text.
-        val lines = parsedLines.map { it.copy(name = matcher.repairOcr(it.name)) }
+        val words = matcher ?: catalog.matcher(Stores.find("Aldi"))
+        val lines = parsedLines.map { if (words == null) it else it.copy(name = words.repairOcr(it.name)) }
         val out = ArrayList<DraftItem>(lines.size)
         val needsAi = mutableListOf<Int>()
         val lifeOnly = mutableSetOf<Int>()
@@ -89,29 +97,33 @@ class Enricher(
             val price = (line.price - line.discount).coerceAtLeast(0.0)
             val alias = aliases.get(aliasKey(parsedLines[idx].name)) ?: aliases.get(aliasKey(line.name))
             val draft: DraftItem = when {
-                alias != null -> make(key, line, price, alias.name, alias.brand, alias.category, alias.storage, MatchSource.LEARNED, purchase, keepStorage = true)
+                alias != null -> make(key, line, price, alias.name, alias.brand, alias.category, alias.storage, MatchSource.LEARNED, purchase, chain, keepStorage = true)
                 else -> {
-                    val byCode = line.code?.let { matcher.byBarcode(it) }
-                    val m = byCode?.let { com.l0gic0l.larder.domain.MatchResult(it, 1.0) }
-                        ?: if (isAldi(store)) matcher.match(line.name) else matcher.match(line.name, threshold = 0.8)
-                    val expanded = Abbreviations.expand(ProductMatcher.stripBrandAbbrev(line.name))
+                    val byCode = line.code?.let { catalog.byCode(it, chain) }
+                    val m = byCode?.let { MatchResult(it, 1.0) } ?: matcher?.match(line.name, threshold, chain)
+                    val expanded = Abbreviations.expand(ProductMatcher.stripBrandAbbrev(line.name, chain))
                     val ruleCat = CategoryRules.categorize(expanded)
-                    if (m != null && m.score >= STRONG_MATCH) {
+                    // On stores that abbreviate, a product with many words the line doesn't have ("KRO BUTTER"
+                    // vs "Kroger Apple Butter") is only a hint: the receipt's own words name it.
+                    val strong = m != null && m.score >= STRONG_MATCH &&
+                        (byCode != null || chain?.readableNames != false || m.coverage >= 0.6)
+                    if (m != null && strong) {
                         val cat = m.product.category ?: CategoryRules.categorize(m.product.displayName) ?: ruleCat ?: Category.OTHER
-                        make(key, line, price, m.product.name, m.product.brand, cat, cat.defaultStorage, MatchSource.CATALOG, purchase)
+                        make(key, line, price, m.product.name, m.product.brand, cat, cat.defaultStorage, MatchSource.CATALOG, purchase, chain)
                     } else if (m != null) {
                         // Weak match ("Yellow Onions" -> "Onion"): the receipt's own words make the
                         // better name; the catalog only helps with the brand and, failing rules, the category.
-                        val g = Resolve.fromRules(line.name)
+                        val g = Resolve.fromRules(line.name, chain)
                         val cat = ruleCat ?: m.product.category ?: Category.OTHER
                         if (ruleCat == null) needsAi += idx
-                        make(key, line, price, g.name, g.brand.ifBlank { m.product.brand }, cat, cat.defaultStorage, MatchSource.CATALOG, purchase)
+                        val brand = g.brand.ifBlank { if (chain?.readableNames != false || m.coverage >= 0.6) m.product.brand else "" }
+                        make(key, line, price, g.name, brand, cat, cat.defaultStorage, MatchSource.CATALOG, purchase, chain)
                     } else {
-                        val g = Resolve.fromRules(line.name)
+                        val g = Resolve.fromRules(line.name, chain)
                         // The rules already know names like "Mini Cucumbers": only ask the AI about
                         // lines they couldn't place or couldn't fully expand.
                         if (g.category == Category.OTHER || !g.fullyExpanded) needsAi += idx
-                        make(key, line, price, g.name, g.brand, g.category, g.storage, MatchSource.RULES, purchase)
+                        make(key, line, price, g.name, g.brand, g.category, g.storage, MatchSource.RULES, purchase, chain)
                     }
                 }
             }
@@ -128,7 +140,7 @@ class Enricher(
             for (batch in needsAi.chunked(AI_BATCH)) {
                 if (skipAi()) break
                 val results = try {
-                    classify(store, batch.map { lines[it].name })
+                    classify(store, chain, batch.map { lines[it].name })
                 } catch (c: kotlinx.coroutines.CancellationException) {
                     throw c
                 } catch (t: Throwable) {
@@ -148,7 +160,7 @@ class Enricher(
                     if (m.category == Category.FEE && cur.price >= 1.0 && cur.category != Category.FEE) {
                         m = m.copy(category = cur.category, storage = cur.storage)
                     }
-                    out[idx] = withAiDays(make(cur.key, lines[idx], cur.price, m.name, m.brand, m.category, m.storage, MatchSource.AI, purchase), r, purchase)
+                    out[idx] = withAiDays(make(cur.key, lines[idx], cur.price, m.name, m.brand, m.category, m.storage, MatchSource.AI, purchase, chain), r, purchase)
                 }
                 done += batch.size
                 onProgress(Progress.Ai(done, needsAi.size))
@@ -169,11 +181,9 @@ class Enricher(
         return d.copy(expiry = purchase.plusDays(days.toLong()))
     }
 
-    private fun isAldi(store: String?) = store?.contains("aldi", ignoreCase = true) == true
-
     private fun make(
         key: Long, line: ParsedLine, price: Double, name: String, brand: String,
-        category: Category, storage: Storage, source: MatchSource, purchase: LocalDate, keepStorage: Boolean = false,
+        category: Category, storage: Storage, source: MatchSource, purchase: LocalDate, chain: StoreInfo?, keepStorage: Boolean = false,
     ): DraftItem {
         val st = if (category.kind != Kind.FOOD) Storage.NONE
         else when (storage) {
@@ -187,16 +197,16 @@ class Enricher(
             key = key, raw = line.name, name = name, brand = brand, category = category, storage = st,
             quantity = line.quantity, price = price,
             expiry = estimateExpiry(category, st, purchase, name),
-            returnBy = category.returnDays?.let { purchase.plusDays(it.toLong()) },
+            returnBy = (if (chain != null) chain.returnDays(category, brand) else category.returnDays)?.let { purchase.plusDays(it.toLong()) },
             warrantyUntil = category.warrantyDays?.let { purchase.plusDays(it.toLong()) },
             source = source, code = line.code ?: "", include = category != Category.FEE,
         )
     }
 
-    private suspend fun classify(store: String?, raws: List<String>): List<AiPrompts.AiItem?> {
+    private suspend fun classify(store: String?, chain: StoreInfo?, raws: List<String>): List<AiPrompts.AiItem?> {
         val reply = llm.complete(
             system = AiPrompts.CLASSIFY_SYSTEM,
-            prompt = AiPrompts.classifyPrompt(store, raws),
+            prompt = AiPrompts.classifyPrompt(chain?.name ?: store, raws, chain?.brands),
             maxTokens = 120 * raws.size,
         )
         return AiPrompts.parseClassify(reply, raws.size)

@@ -11,14 +11,15 @@ data class CatalogProduct(
     internal val tokens: List<String> by lazy { ProductMatcher.words(displayName) }
 }
 
-data class MatchResult(val product: CatalogProduct, val score: Double)
+/** [coverage]: how much of the product's own name the receipt line accounts for (1.0 = all of it). */
+data class MatchResult(val product: CatalogProduct, val score: Double, val coverage: Double = 1.0)
 
 /**
  * Fuzzy matcher between abbreviated receipt text and full product names.
  * Receipt abbreviations are mostly prefixes ("ORG" -> organic) or dropped vowels ("HMMS" -> hummus),
  * so each query token is scored against each product word with those two rules.
  */
-class ProductMatcher(private val products: List<CatalogProduct>) {
+class ProductMatcher(val products: List<CatalogProduct>) {
 
     private val byCode: Map<String, CatalogProduct> = buildMap {
         products.forEach { p -> if (p.code.isNotBlank()) { put(p.code, p); put(p.code.trimStart('0'), p) } }
@@ -49,16 +50,25 @@ class ProductMatcher(private val products: List<CatalogProduct>) {
     }
 
     /** Best match for a raw receipt line, or null if nothing is convincing. */
-    fun match(rawLine: String, threshold: Double = 0.62): MatchResult? {
-        val brandHint = brandFromAbbrev(rawLine)
-        val expanded = Abbreviations.expand(stripBrandAbbrev(rawLine))
+    fun match(rawLine: String, threshold: Double = 0.62, store: StoreInfo? = null): MatchResult? {
+        val brandHint = brandFromAbbrev(rawLine, store)
+        val expanded = Abbreviations.expand(stripBrandAbbrev(rawLine, store))
         val q = words(expanded).filter { it !in noise }
         if (q.isEmpty()) return null
+        // Stores that print abbreviated lines also print their house brand's initials ("GV" at
+        // Walmart): a line with them is that brand, a line without them isn't.
+        val strictBrands = store != null && !store.readableNames && store.brands.isNotEmpty()
+        val houseBrands = store?.let { it.brands.values + it.name }.orEmpty()
         var best: MatchResult? = null
         for (p in candidates(q)) {
-            var s = score(q, p.tokens, p.brand)
-            if (brandHint != null && p.brand.equals(brandHint, ignoreCase = true)) s += 0.12
-            if (best == null || s > best.score) best = MatchResult(p, s)
+            if (strictBrands) {
+                if (brandHint != null) { if (p.brand.isNotBlank() && !sameBrand(p.brand, brandHint)) continue }
+                else if (houseBrands.any { sameBrand(it, p.brand) }) continue
+            }
+            val (base, coverage) = scoreParts(q, p.tokens, p.brand)
+            var s = base
+            if (brandHint != null && sameBrand(p.brand, brandHint)) s += 0.12
+            if (best == null || s > best.score) best = MatchResult(p, s, coverage)
         }
         return best?.takeIf { it.score >= threshold }
     }
@@ -69,8 +79,11 @@ class ProductMatcher(private val products: List<CatalogProduct>) {
         return set
     }
 
-    private fun score(q: List<String>, p: List<String>, brand: String): Double {
-        if (p.isEmpty()) return 0.0
+    private fun score(q: List<String>, p: List<String>, brand: String): Double = scoreParts(q, p, brand).first
+
+    /** The match score and the share of the product's name (brand aside) the query covers. */
+    private fun scoreParts(q: List<String>, p: List<String>, brand: String): Pair<Double, Double> {
+        if (p.isEmpty()) return 0.0 to 0.0
         var sum = 0.0
         val used = BooleanArray(p.size)
         for (qt in q) {
@@ -86,8 +99,8 @@ class ProductMatcher(private val products: List<CatalogProduct>) {
         }
         val brandWords = words(brand).size
         val coverageQ = sum / q.size
-        val coverageP = sum / (p.size - brandWords).coerceAtLeast(1)
-        return coverageQ * 0.75 + coverageP.coerceAtMost(1.0) * 0.25
+        val coverageP = (sum / (p.size - brandWords).coerceAtLeast(1)).coerceAtMost(1.0)
+        return coverageQ * 0.75 + coverageP * 0.25 to coverageP
     }
 
     companion object {
@@ -110,30 +123,23 @@ class ProductMatcher(private val products: List<CatalogProduct>) {
             return i == q.length
         }
 
-        /** Aldi US prints house brands as initials at the start of the line. */
-        private val aldiBrandAbbrev = mapOf(
-            "SN" to "Simply Nature", "SS" to "Specially Selected", "FF" to "Friendly Farms", "HF" to "Happy Farms",
-            "LF" to "L'oven Fresh", "LOF" to "L'oven Fresh", "MC" to "Mama Cozzi's", "PSD" to "Park Street Deli",
-            "AF" to "Appleton Farms", "KW" to "Kirkwood", "KIRK" to "Kirkwood", "NA" to "Never Any!", "CC" to "Chef's Cupboard",
-            "BC" to "Baker's Corner", "SG" to "Southern Grove", "SC" to "Season's Choice", "MV" to "Millville",
-            "CLAN" to "Clancy's", "BAR" to "Barissimo", "EG" to "Earthly Grains", "FA" to "Fit & Active",
-            // other US store brands
-            "GV" to "Great Value", "EQ" to "Equate", "MS" to "Mainstays", "KS" to "Kirkland Signature", "KIRKLAND" to "Kirkland Signature",
-            "MM" to "Member's Mark", "UP" to "up&up", "GG" to "Good & Gather", "MKT" to "Market Pantry", "365" to "365 Whole Foods Market",
-            "BNTY" to "Bounty", "CRST" to "Crest", "BANQ" to "Banquet",
-        )
-
-        val storeBrandNames: Set<String> by lazy { aldiBrandAbbrev.values.toSet() - setOf("Bounty", "Crest", "Banquet") }
+        /** Store brands, so a brand the AI names can be checked against what is really on the line. */
+        val storeBrandNames: Set<String> get() = Stores.houseBrandNames
         fun isStoreBrand(b: String) = storeBrandNames.any { it.equals(b.trim(), ignoreCase = true) }
 
-        fun brandFromAbbrev(raw: String): String? {
+        /** "Simple Truth" and "Simple Truth Organic", "Kirkland" and "Kirkland Signature". */
+        fun sameBrand(a: String, b: String) =
+            a.isNotBlank() && b.isNotBlank() && (a.startsWith(b.trim(), ignoreCase = true) || b.startsWith(a.trim(), ignoreCase = true))
+
+        /** The house brand a line starts with ("GV" at Walmart, "SN" at Aldi), if any. */
+        fun brandFromAbbrev(raw: String, store: StoreInfo? = null): String? {
             val first = Abbreviations.tokenize(raw).firstOrNull() ?: return null
-            return aldiBrandAbbrev[first]
+            return Stores.brandAbbreviations(store)[first]
         }
 
-        fun stripBrandAbbrev(raw: String): String {
+        fun stripBrandAbbrev(raw: String, store: StoreInfo? = null): String {
             val toks = Abbreviations.tokenize(raw)
-            return if (toks.isNotEmpty() && toks.first() in aldiBrandAbbrev) toks.drop(1).joinToString(" ") else raw
+            return if (toks.isNotEmpty() && toks.first() in Stores.brandAbbreviations(store)) toks.drop(1).joinToString(" ") else raw
         }
     }
 }

@@ -53,6 +53,7 @@ import com.l0gic0l.larder.data.AppSettings
 import com.l0gic0l.larder.data.ThemeMode
 import com.l0gic0l.larder.ui.MainViewModel
 import kotlinx.coroutines.launch
+import com.l0gic0l.larder.domain.Stores
 
 @Composable
 fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
@@ -140,8 +141,10 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
 
             Heading("About")
             Text(
-                "Larder 1.0 · Text recognition by Google ML Kit (on-device). AI by LiteRT-LM. " +
-                    "Aldi product catalogue from Open Food Facts (openfoodfacts.org), available under the Open Database License. " +
+                "Larder ${com.l0gic0l.larder.BuildConfig.VERSION_NAME} · Text recognition by Google ML Kit (on-device). AI by LiteRT-LM. " +
+                    "Product catalogues for Aldi, Walmart, Target, Kroger, Costco and ${Stores.all.count { it.catalog != null } - 5} more stores " +
+                    "from Open Food Facts (openfoodfacts.org), available under the Open Database License. " +
+                    "Return windows follow each store's published policy (December 2026); your receipt has the final word. " +
                     "Shelf-life estimates are typical values, not safety advice: when in doubt, check the package.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

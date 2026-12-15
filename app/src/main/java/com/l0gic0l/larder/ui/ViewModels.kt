@@ -136,8 +136,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun clearDone() = viewModelScope.launch { repo.shopping.clearDone() }
 
     // ---- catalog lookups (barcode / add)
-    suspend fun lookupBarcode(code: String) = c.catalog.matcher().byBarcode(code)
-    suspend fun searchCatalog(text: String) = c.catalog.matcher().search(text, 8)
+    suspend fun lookupBarcode(code: String) = c.catalog.byCode(code)
+    suspend fun searchCatalog(text: String) = c.catalog.all().search(text, 8)
 
     // ---- expiry stamp scan
     suspend fun readExpiry(uri: Uri): LocalDate? = ReceiptParser.findExpiryDate(c.ocr.plain(uri))

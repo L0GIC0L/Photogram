@@ -13,7 +13,7 @@ object AiPrompts {
 
     data class AiItem(val name: String?, val brand: String?, val category: String?, val storage: String?, val days: Int? = null)
 
-    fun classifyPrompt(store: String?, raws: List<String>): String = buildString {
+    fun classifyPrompt(store: String?, raws: List<String>, houseBrands: Map<String, String>? = null): String = buildString {
         appendLine("Store: ${store ?: "unknown"}")
         appendLine("Allowed categories: ${Category.entries.joinToString(", ") { it.name }}")
         appendLine("Allowed storage: FRIDGE, FREEZER, PANTRY, NONE (NONE for anything that is not food or drink)")
@@ -23,8 +23,14 @@ object AiPrompts {
         appendLine("the brand if one is written or implied (empty string if none), one category, where it is normally stored at home,")
         appendLine("and \"days\": days from purchase until the date printed on a SEALED, unopened package (not after opening).")
         appendLine("Sealed dairy usually has 2-5 weeks, whole fresh vegetables about 1 week, raw meat 2-3 days. 0 if not food.")
-        appendLine("Common store brands: GV = Great Value, KS = Kirkland Signature, MM = Member's Mark, EQ = Equate, MS = Mainstays,")
-        appendLine("UP = up&up, GG = Good & Gather, SN = Simply Nature, FF = Friendly Farms, HF = Happy Farms, SS = Specially Selected.")
+        if (!houseBrands.isNullOrEmpty()) {
+            // Only this store's initials: shorter, and "HF" can't be mistaken for another chain's brand.
+            appendLine("${store ?: "This store"}'s own brands, printed as initials: " +
+                houseBrands.entries.distinctBy { it.value }.take(12).joinToString(", ") { "${it.key} = ${it.value}" } + ".")
+        } else {
+            appendLine("Common store brands: GV = Great Value, KS = Kirkland Signature, MM = Member's Mark, EQ = Equate, MS = Mainstays,")
+            appendLine("UP = up&up, GG = Good & Gather, SN = Simply Nature, FF = Friendly Farms, HF = Happy Farms, SS = Specially Selected.")
+        }
         appendLine("Wine, beer and spirits are ALCOHOL. Cookies, chips and candy are SNACKS. Bag fees, deposits and coupons are FEE.")
         appendLine()
         appendLine("Examples:")

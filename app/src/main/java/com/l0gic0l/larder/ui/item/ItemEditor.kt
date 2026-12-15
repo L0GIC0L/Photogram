@@ -46,6 +46,7 @@ import com.l0gic0l.larder.data.estimateExpiry
 import com.l0gic0l.larder.domain.Category
 import com.l0gic0l.larder.domain.Kind
 import com.l0gic0l.larder.domain.Storage
+import com.l0gic0l.larder.domain.Stores
 import com.l0gic0l.larder.ui.components.DatePickDialog
 import com.l0gic0l.larder.ui.components.long
 import java.time.LocalDate
@@ -65,10 +66,13 @@ data class EditFields(
     val warrantyUntil: LocalDate?,
     val location: String,
     val notes: String,
+    /** Where it was bought: return windows depend on the store. */
+    val store: String = "",
 )
 
-fun DraftItem.toFields(purchase: LocalDate) = EditFields(
+fun DraftItem.toFields(purchase: LocalDate, store: String? = null) = EditFields(
     name, brand, category, storage, qty(quantity), "%.2f".format(price), purchase, expiry, false, returnBy, warrantyUntil, "", "",
+    store.orEmpty(),
 )
 fun DraftItem.apply(f: EditFields) = copy(
     name = f.name.trim(), brand = f.brand.trim(), category = f.category,
@@ -79,7 +83,7 @@ fun DraftItem.apply(f: EditFields) = copy(
 )
 fun ItemEntity.toFields() = EditFields(
     name, brand, category, storage, qty(quantity), "%.2f".format(price), purchaseDate, expiryDate, !expiryEstimated,
-    returnBy, warrantyUntil, location, notes,
+    returnBy, warrantyUntil, location, notes, store,
 )
 fun ItemEntity.apply(f: EditFields) = copy(
     name = f.name.trim(), brand = f.brand.trim(), category = f.category,
@@ -146,7 +150,8 @@ fun ItemEditorDialog(
                     f = f.copy(
                         category = c, storage = st,
                         expiry = if (f.expiryManual) f.expiry else estimateExpiry(c, st, f.purchase, f.name),
-                        returnBy = c.returnDays?.let { f.purchase.plusDays(it.toLong()) } ?: f.returnBy,
+                        returnBy = if (c.returnDays == null) f.returnBy
+                            else Stores.returnDays(f.store, c, f.brand)?.let { f.purchase.plusDays(it.toLong()) },
                         warrantyUntil = c.warrantyDays?.let { f.purchase.plusDays(it.toLong()) } ?: f.warrantyUntil,
                     )
                 }
