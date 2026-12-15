@@ -38,7 +38,7 @@ sealed interface LlmState {
  * Owns the LiteRT-LM engine. The model is loaded lazily on first use and kept warm;
  * one request at a time (the engine is single-session on phones).
  */
-class LlmService(
+open class LlmService(
     private val context: Context,
     private val settings: SettingsStore,
     private val models: ModelManager,
@@ -50,7 +50,7 @@ class LlmService(
     private val _state = MutableStateFlow<LlmState>(LlmState.Idle)
     val state: StateFlow<LlmState> = _state
 
-    suspend fun isAvailable(): Boolean {
+    open suspend fun isAvailable(): Boolean {
         val s = settings.current()
         val opt = ModelCatalog.byId(s.modelId) ?: return false
         return s.useAi && models.isInstalled(opt)
@@ -108,7 +108,7 @@ class LlmService(
      * Cancelling the calling coroutine stops the native generation (via cancelProcess) and waits
      * for it to unwind, so no model work keeps running behind the user's back.
      */
-    suspend fun complete(system: String, prompt: String, temperature: Double = 0.1, maxTokens: Int? = null): String = lock.withLock {
+    open suspend fun complete(system: String, prompt: String, temperature: Double = 0.1, maxTokens: Int? = null): String = lock.withLock {
         val e = ensureEngine()
         val conv = e.createConversation(config(system, temperature))
         active = conv

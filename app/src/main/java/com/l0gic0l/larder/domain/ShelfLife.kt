@@ -101,14 +101,18 @@ object ShelfLife {
 
     fun days(name: String, category: Category, storage: Storage): Int? {
         if (category.kind != Kind.FOOD) return category.shelfLifeDays(storage)
-        val life = lookup(name, category) ?: return category.shelfLifeDays(storage)
-        val specific = when (storage) {
+        return specificDays(name, category, storage) ?: category.shelfLifeDays(storage)
+    }
+
+    /** The product's own entry for this storage, or null where the category's default applies. */
+    fun specificDays(name: String, category: Category, storage: Storage): Int? {
+        if (category.kind != Kind.FOOD) return null
+        val life = lookup(name, category) ?: return null
+        return when (storage) {
             Storage.FRIDGE -> life.fridge
             Storage.FREEZER -> life.freezer
-            Storage.PANTRY -> life.pantry
-            Storage.NONE -> life.pantry
+            Storage.PANTRY, Storage.NONE -> life.pantry
         }
-        return specific ?: category.shelfLifeDays(storage)
     }
 
     /** Where this product usually lives, when it differs from its category's default (onions: pantry). */

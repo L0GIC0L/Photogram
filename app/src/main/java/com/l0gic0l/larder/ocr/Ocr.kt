@@ -15,10 +15,10 @@ import kotlinx.coroutines.tasks.await
  * different blocks. We rebuild physical rows by grouping lines whose vertical centres line up,
  * then read each row left-to-right. That gives "BANANAS  0.50" instead of two unrelated lines.
  */
-class Ocr(private val context: Context) {
+open class Ocr(private val context: Context) {
     private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
 
-    suspend fun rows(uri: Uri): List<String> {
+    open suspend fun rows(uri: Uri): List<String> {
         val image = InputImage.fromFilePath(context, uri)
         val text = recognizer.process(image).await()
         return toRows(text)

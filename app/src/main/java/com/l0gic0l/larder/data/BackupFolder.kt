@@ -76,7 +76,7 @@ class BackupFolder(
                 ?: throw IllegalStateException("Couldn't create a file in the backup folder.")
             val done = try {
                 backup.write(tmp.uri)
-                if (tmp.renameTo(name)) tmp else copyAs(dir, tmp, name)
+                if (tmp.renameTo(name)) tmp else copyAs(dir, tmp, name, "application/zip")
             } catch (t: Throwable) {
                 tmp.delete()
                 throw t
@@ -107,8 +107,12 @@ class BackupFolder(
         runCatching {
             val dir = folder() ?: return@runCatching false
             val logs = dir.findFile("Logs")?.takeIf { it.isDirectory } ?: dir.createDirectory("Logs") ?: return@runCatching false
-            val f = logs.createFile("text/plain", name) ?: return@runCatching false
-            context.contentResolver.openOutputStream(f.uri, "wt")!!.use { it.write(text.toByteArray()) }
+            // Written and renamed like a backup: the name stays exactly as given, and a syncing app
+            // never copies half a log.
+            logs.findFile(name)?.delete()
+            val tmp = logs.createFile("application/octet-stream", "$name.partial") ?: return@runCatching false
+            context.contentResolver.openOutputStream(tmp.uri, "wt")!!.use { it.write(text.toByteArray()) }
+            if (!tmp.renameTo(name)) copyAs(logs, tmp, name, "text/plain")
             logs.listFiles().filter { it.isFile && it.name.orEmpty().startsWith("scan-") }
                 .sortedByDescending { it.name }.drop(KEEP_LOGS).forEach { it.delete() }
             true
@@ -123,8 +127,8 @@ class BackupFolder(
     }
 
     /** For a folder whose provider can't rename: copy to the final name. */
-    private fun copyAs(dir: DocumentFile, tmp: DocumentFile, name: String): DocumentFile {
-        val out = dir.createFile("application/zip", name) ?: throw IllegalStateException("Couldn't create $name in the backup folder.")
+    private fun copyAs(dir: DocumentFile, tmp: DocumentFile, name: String, mime: String): DocumentFile {
+        val out = dir.createFile(mime, name) ?: throw IllegalStateException("Couldn't create $name in the backup folder.")
         val cr = context.contentResolver
         cr.openInputStream(tmp.uri)!!.use { i -> cr.openOutputStream(out.uri, "wt")!!.use { i.copyTo(it) } }
         tmp.delete()

@@ -1,12 +1,19 @@
 package com.l0gic0l.larder.data
 
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.os.Build
 import android.util.Log
+import com.l0gic0l.larder.BuildConfig
 import com.l0gic0l.larder.ai.LlmService
+import com.l0gic0l.larder.ai.ModelCatalog
+import com.l0gic0l.larder.domain.ParsedReceipt
 import com.l0gic0l.larder.domain.ReceiptParser
 import com.l0gic0l.larder.ocr.Ocr
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,6 +34,8 @@ import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlin.math.abs
 import java.util.UUID
 
 object LocalDateSerializer : KSerializer<LocalDate> {
@@ -71,6 +80,10 @@ class ScanQueue(
     private val ocr: Ocr,
     private val enricher: Enricher,
     private val llm: LlmService,
+    /** Read for the "Detailed scan logs" switch and the AI settings a log records. */
+    private val settings: SettingsStore? = null,
+    /** Saves a finished scan log (to the backup folder's Logs folder); false when it couldn't. */
+    private val writeLog: suspend (name: String, text: String) -> Boolean = { _, _ -> false },
 ) {
     private val dir = File(context.filesDir, "scan_queue").apply { mkdirs() }
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
@@ -131,11 +144,24 @@ class ScanQueue(
     private suspend fun process(job: ScanJob): Boolean {
         val id = job.id
         skipAiFor = null
+        val log = startLog(job)
+        var store: String? = null
         patch(id, persist = true) { it.copy(status = ScanJob.Status.WORKING, step = "Reading text") }
         return try {
-            val rows = job.images.flatMap { ocr.rows(Uri.fromFile(File(it))) }
+            log?.section("Reading the text")
+            val rows = ArrayList<String>()
+            job.images.forEachIndexed { i, path ->
+                val f = File(path)
+                val t0 = System.nanoTime()
+                val page = ocr.rows(Uri.fromFile(f))
+                log?.add("Page ${i + 1} (${f.name}, ${f.length() / 1024} KB, ${pixels(f)}): ${page.size} rows in ${ScanLog.since(t0)}")
+                rows += page
+            }
+            log?.block("Text read, row by row:", rows.mapIndexed { i, r -> "${(i + 1).toString().padStart(3)}  $r" }.joinToString("\n").ifEmpty { "(nothing)" })
             val parsed = ReceiptParser.parse(rows)
+            store = parsed.store
             val date = parsed.date ?: job.scannedOn
+            log?.let { logReceipt(it, rows, parsed, date) }
             patch(id) {
                 it.copy(
                     rows = rows, store = parsed.store ?: "", date = date,
@@ -143,6 +169,7 @@ class ScanQueue(
                 )
             }
             if (parsed.lines.isEmpty()) {
+                log?.add("No priced lines found, so there is nothing to match")
                 patch(id, persist = true) {
                     it.copy(status = ScanJob.Status.READY, step = "", error = "No priced lines found. Try a flatter, brighter photo, or add items by hand.")
                 }
@@ -153,18 +180,85 @@ class ScanQueue(
                     is Enricher.Progress.Step -> patch(id) { it.copy(step = p.label) }
                     is Enricher.Progress.Ai -> patch(id) { it.copy(aiDone = p.done, aiTotal = p.total) }
                 }
-            }, skipAi = { skipAiFor == id })
+            }, skipAi = { skipAiFor == id }, log = log)
             patch(id, persist = true) { it.copy(status = ScanJob.Status.READY, drafts = drafts, step = "", aiDone = 0, aiTotal = 0) }
+            log?.add("Finished: ${drafts.size} items ready to check")
             true
         } catch (c: CancellationException) {
             // The system stopped the worker: put the receipt back so the next run starts it again.
+            log?.add("Stopped by Android before the end; the receipt goes back in the queue and starts over")
             patch(id, persist = true) { it.copy(status = ScanJob.Status.QUEUED, step = "") }
             throw c
         } catch (t: Throwable) {
             Log.w("Larder", "Scan failed", t)
+            log?.block("Failed:", t.stackTraceToString())
             patch(id, persist = true) { it.copy(status = ScanJob.Status.FAILED, step = "", error = t.message ?: "Scan failed") }
             false
+        } finally {
+            // Saved even when the scan was stopped: that is when a log helps most.
+            if (log != null) withContext(NonCancellable) { saveLog(log, store) }
         }
+    }
+
+    /** A new log headed with the app, phone and AI settings while detailed scan logs are on; else null. */
+    private suspend fun startLog(job: ScanJob): ScanLog? {
+        val s = runCatching { settings?.current() }.getOrNull() ?: return null
+        if (!s.scanLogs) return null
+        val log = ScanLog()
+        log.add("Larder ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) scan log, started ${log.started.format(SHOWN)}")
+        log.add("Phone: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
+        val scanned = Instant.ofEpochMilli(job.createdAt).atZone(ZoneId.systemDefault()).toLocalDateTime()
+        log.add("Receipt scanned ${scanned.format(SHOWN)}, ${job.images.size} page${if (job.images.size == 1) "" else "s"}, id ${job.id.take(8)}")
+        val model = ModelCatalog.byId(s.modelId)?.name ?: "none chosen"
+        val ai = when {
+            !s.useAi -> "off"
+            llm.isAvailable() -> "on"
+            else -> "on, but its model isn't downloaded"
+        }
+        log.add("AI: $ai; model $model on the ${if (s.useGpu) "GPU" else "CPU"}")
+        log.add("Online barcode lookup: ${if (s.onlineBarcodes) "on" else "off"}")
+        return log
+    }
+
+    private fun logReceipt(log: ScanLog, rows: List<String>, p: ParsedReceipt, date: LocalDate) {
+        log.section("The receipt as read")
+        log.add("Store: ${p.store ?: "not found"}")
+        log.add("Date: " + if (p.date != null) "${p.date}" else "$date (none could be read, so the scan date is used)")
+        log.add("Subtotal ${ScanLog.money(p.subtotal)}, tax ${ScanLog.money(p.tax)}, total ${ScanLog.money(p.total)}")
+        val sum = p.itemsSum
+        val gap = p.subtotal?.let { it - sum }
+        log.add(
+            "${p.lines.size} priced lines adding up to ${ScanLog.money(sum)}" + when {
+                gap == null -> ""
+                abs(gap) < 0.005 -> ", the same as the subtotal"
+                else -> ", ${ScanLog.money(abs(gap))} ${if (gap > 0) "less" else "more"} than the subtotal: a line may be missed or misread"
+            },
+        )
+        p.lines.forEachIndexed { i, l ->
+            log.add(
+                "#${i + 1} \"${l.name}\" ${ScanLog.quantity(l.quantity)}${ScanLog.money(l.price)}" +
+                    (if (l.discount > 0) ", discount ${ScanLog.money(l.discount)}" else "") +
+                    (l.code?.let { ", code $it" } ?: "") + "  from \"${l.raw}\"",
+            )
+        }
+        val unread = rows.map { it.replace(Regex("\\s+"), " ").trim() }
+            .filter { r -> r.isNotEmpty() && p.lines.none { it.raw.contains(r) } }
+        log.block("Rows not read as items (the header, totals, payment, and anything missed):", unread.joinToString("\n").ifEmpty { "(none)" })
+    }
+
+    private suspend fun saveLog(log: ScanLog, store: String?) {
+        val tag = store.orEmpty().lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-').take(24)
+        val name = "scan-${log.started.format(FILE_STAMP)}${if (tag.isEmpty()) "" else "-$tag"}.txt"
+        val saved = runCatching { writeLog(name, log.text()) }
+            .onFailure { Log.w("Larder", "Couldn't save the scan log", it) }.getOrDefault(false)
+        if (!saved) Log.w("Larder", "The scan log $name wasn't saved: is the backup folder still there?")
+    }
+
+    /** "3024 x 4032 px", from the image's header without decoding it. */
+    private fun pixels(f: File): String {
+        val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(f.path, o)
+        return if (o.outWidth > 0) "${o.outWidth} x ${o.outHeight} px" else "size unknown"
     }
 
     /** Update a job that is still queued; a job removed meanwhile stays removed. */
@@ -180,6 +274,11 @@ class ScanQueue(
             tmp.writeText(json.encodeToString(ScanJob.serializer(), job))
             tmp.renameTo(File(dir, "${job.id}.json"))
         }
+    }
+
+    private companion object {
+        val SHOWN: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+        val FILE_STAMP: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd-HHmmss")
     }
 
     private fun load(): List<ScanJob> =

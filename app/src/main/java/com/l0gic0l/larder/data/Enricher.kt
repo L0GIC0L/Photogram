@@ -20,6 +20,9 @@ import com.l0gic0l.larder.domain.StoreInfo
 import com.l0gic0l.larder.domain.Stores
 import com.l0gic0l.larder.domain.MatchResult
 import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+import java.util.Locale
+import kotlin.math.roundToInt
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
 
@@ -83,6 +86,8 @@ class Enricher(
         purchase: LocalDate,
         onProgress: (Progress) -> Unit = {},
         skipAi: () -> Boolean = { false },
+        /** Where each decision is written down while detailed scan logs are on. */
+        log: ScanLog? = null,
     ): List<DraftItem> {
         onProgress(Progress.Step("Matching products"))
         val chain = Stores.find(store)
@@ -90,9 +95,20 @@ class Enricher(
         // match against another chain's products would bring the wrong brand).
         val matcher: ProductMatcher? = catalog.matcher(chain)
         val threshold = if (chain?.readableNames == true) 0.62 else 0.7
+        log?.section("Matching products")
+        log?.add(
+            "Store: " + when {
+                chain == null -> "${store ?: "not found on the receipt"}, not one Larder has a catalogue for: names come from the built-in rules and the AI"
+                matcher == null -> "${chain.name}, no product catalogue: names come from the built-in rules and the AI"
+                else -> "${chain.name}, matched against its product catalogue (lowest score that counts: $threshold, a strong match: $STRONG_MATCH)"
+            },
+        )
         // Undo OCR word splits ("Whi te Rice") before matching; the review screen still shows the OCR text.
         val words = matcher ?: catalog.matcher(Stores.find("Aldi"))
         val lines = parsedLines.map { if (words == null) it else it.copy(name = words.repairOcr(it.name)) }
+        lines.forEachIndexed { i, l ->
+            if (l.name != parsedLines[i].name) log?.add("#${i + 1}: joined split words \"${parsedLines[i].name}\" -> \"${l.name}\"")
+        }
         // Product barcodes (UPC/EAN: 11+ digits; shorter numbers are a store's own item numbers)
         // that no catalogue knows, asked online if the user allowed it.
         val unknown = lines.indices.filter { i ->
@@ -100,13 +116,25 @@ class Enricher(
         }
         val fromWeb = HashMap<Int, CatalogProduct>()
         val web = if (unknown.isEmpty()) null else online()
+        if (unknown.isNotEmpty() && web == null) log?.add("${unknown.size} barcodes that no catalogue knows; online lookup is off in Settings")
         if (web != null) {
             onProgress(Progress.Step("Looking up barcodes online"))
-            for (i in unknown) web.lookup(lines[i].code!!)?.let { fromWeb[i] = it }
+            for (i in unknown) {
+                val t0 = System.nanoTime()
+                val found = web.lookup(lines[i].code!!)
+                if (found != null) fromWeb[i] = found
+                log?.add(
+                    "#${i + 1}: barcode ${lines[i].code} online: " +
+                        (found?.let { "\"${it.displayName}\" (${it.category?.label ?: "no category"})" } ?: "not found, or no connection") +
+                        " in ${ScanLog.since(t0)}",
+                )
+            }
         }
         val out = ArrayList<DraftItem>(lines.size)
         val needsAi = mutableListOf<Int>()
         val lifeOnly = mutableSetOf<Int>()
+        // Where an expiry came from when it isn't the shelf-life table or the category's default.
+        val expiryFrom = HashMap<Int, String>()
 
         lines.forEachIndexed { idx, line ->
             val key = idx.toLong()
@@ -114,9 +142,18 @@ class Enricher(
             val alias = aliases.get(aliasKey(parsedLines[idx].name)) ?: aliases.get(aliasKey(line.name))
             // A date the user once set for this product, if it's kept in the same place.
             val learnedDays = alias?.shelfDays
+            var why = ""
             val draft: DraftItem = when {
-                alias != null -> make(key, line, price, alias.name, alias.brand, alias.category, alias.storage, MatchSource.LEARNED, purchase, chain, keepStorage = true)
-                    .let { d -> if (learnedDays != null && d.storage == alias.storage) d.copy(expiry = purchase.plusDays(learnedDays.toLong())) else d }
+                alias != null -> {
+                    why = "learned from your edits"
+                    make(key, line, price, alias.name, alias.brand, alias.category, alias.storage, MatchSource.LEARNED, purchase, chain, keepStorage = true)
+                        .let { d ->
+                            if (learnedDays != null && d.storage == alias.storage) {
+                                expiryFrom[idx] = "your date for it"
+                                d.copy(expiry = purchase.plusDays(learnedDays.toLong()))
+                            } else d
+                        }
+                }
                 else -> {
                     val byCode = line.code?.let { catalog.byCode(it, chain) } ?: fromWeb[idx]
                     val m = byCode?.let { MatchResult(it, 1.0) } ?: matcher?.match(line.name, threshold, chain)
@@ -127,12 +164,18 @@ class Enricher(
                     val strong = m != null && m.score >= STRONG_MATCH &&
                         (byCode != null || chain?.readableNames != false || m.coverage >= 0.6)
                     if (m != null && strong) {
+                        why = when {
+                            idx in fromWeb -> "found online by its barcode ${line.code}: \"${m.product.displayName}\""
+                            byCode != null -> "matched by its code ${line.code} to \"${m.product.displayName}\""
+                            else -> "matched by name to \"${m.product.displayName}\"" + scoreText(m)
+                        }
                         val cat = m.product.category ?: CategoryRules.categorize(m.product.displayName) ?: ruleCat ?: Category.OTHER
                         val source = if (idx in fromWeb) MatchSource.BARCODE else MatchSource.CATALOG
                         make(key, line, price, m.product.name, m.product.brand, cat, cat.defaultStorage, source, purchase, chain)
                     } else if (m != null) {
                         // Weak match ("Yellow Onions" -> "Onion"): the receipt's own words make the
                         // better name; the catalog only helps with the brand and, failing rules, the category.
+                        why = "the closest catalogue product, \"${m.product.displayName}\"${scoreText(m)}, is only a hint; named from the receipt's words"
                         val g = Resolve.fromRules(line.name, chain)
                         val cat = ruleCat ?: m.product.category ?: Category.OTHER
                         if (ruleCat == null) needsAi += idx
@@ -140,6 +183,7 @@ class Enricher(
                         make(key, line, price, g.name, brand, cat, cat.defaultStorage, MatchSource.CATALOG, purchase, chain)
                     } else {
                         val g = Resolve.fromRules(line.name, chain)
+                        why = "no catalogue match; named by the built-in rules" + if (g.fullyExpanded) "" else ", some words not understood"
                         // The rules already know names like "Mini Cucumbers": only ask the AI about
                         // lines they couldn't place or couldn't fully expand.
                         if (g.category == Category.OTHER || !g.fullyExpanded) needsAi += idx
@@ -151,55 +195,112 @@ class Enricher(
             // Fresh food the shelf-life table doesn't know (sour cream, kimchi...): let the AI judge,
             // unless the user already told us.
             if (idx !in needsAi && learnedDays == null && needsShelfLife(draft)) { needsAi += idx; lifeOnly += idx }
+            if (log != null) {
+                log.add("#${idx + 1} \"${parsedLines[idx].name}\" ${ScanLog.quantity(line.quantity)}${ScanLog.money(price)}: $why")
+                log.add(
+                    "    -> ${describe(draft, purchase, expiryFrom[idx])}" + when (idx) {
+                        in lifeOnly -> "; the AI will be asked how long it keeps"
+                        in needsAi -> "; the AI will be asked what it is"
+                        else -> ""
+                    },
+                )
+            }
         }
         needsAi.sort()
 
-        if (needsAi.isNotEmpty() && llm.isAvailable()) {
+        val useAi = needsAi.isNotEmpty() && llm.isAvailable()
+        if (needsAi.isNotEmpty() && !useAi) log?.add("The AI is off or not downloaded: ${needsAi.size} lines keep these guesses")
+        if (useAi) {
             onProgress(Progress.Step("Asking the on-device AI"))
+            log?.section("Asking the on-device AI")
+            log?.add("${needsAi.size} line${if (needsAi.size == 1) "" else "s"}, up to $AI_BATCH per request")
+            log?.block("Instructions sent with each request:", AiPrompts.CLASSIFY_SYSTEM)
             var done = 0
             onProgress(Progress.Ai(0, needsAi.size))
             for (batch in needsAi.chunked(AI_BATCH)) {
-                if (skipAi()) break
+                if (skipAi()) {
+                    log?.add("You chose to finish without the AI: ${needsAi.size - done} lines keep their guesses")
+                    break
+                }
+                val t0 = System.nanoTime()
                 val results = try {
-                    classify(store, chain, batch.map { lines[it].name })
+                    classify(store, chain, batch.map { lines[it].name }, log)
                 } catch (c: kotlinx.coroutines.CancellationException) {
                     throw c
                 } catch (t: Throwable) {
                     Log.w("Larder", "AI classify failed", t)
+                    log?.add("The AI request failed after ${ScanLog.since(t0)}: ${t.javaClass.simpleName}: ${t.message}")
                     emptyList()
                 }
                 batch.forEachIndexed { j, idx ->
-                    val r = results.getOrNull(j) ?: return@forEachIndexed
-                    val cur = out[idx]
-                    if (idx in lifeOnly) {
-                        // Already named and placed; only the shelf life was in question.
-                        out[idx] = withAiDays(cur, r, purchase)
+                    val r = results.getOrNull(j)
+                    if (r == null) {
+                        log?.add("#${idx + 1}: no usable answer; keeps its guess")
                         return@forEachIndexed
                     }
-                    var m = Resolve.mergeAi(Resolved(cur.name, cur.brand, cur.category, cur.storage), r, lines[idx].name)
-                    // A fee is a few cents (bag fee, deposit). Never let the AI hide a real purchase as one.
-                    if (m.category == Category.FEE && cur.price >= 1.0 && cur.category != Category.FEE) {
-                        m = m.copy(category = cur.category, storage = cur.storage)
+                    log?.add("#${idx + 1}: the AI says name \"${r.name}\", brand \"${r.brand}\", ${r.category}, ${r.storage}, ${r.days} days")
+                    val cur = out[idx]
+                    // Already named and placed when only the shelf life was in question.
+                    val base = if (idx in lifeOnly) cur else {
+                        var m = Resolve.mergeAi(Resolved(cur.name, cur.brand, cur.category, cur.storage), r, lines[idx].name)
+                        // A fee is a few cents (bag fee, deposit). Never let the AI hide a real purchase as one.
+                        if (m.category == Category.FEE && cur.price >= 1.0 && cur.category != Category.FEE) {
+                            log?.add("#${idx + 1}: not a fee at ${ScanLog.money(cur.price)}; stays ${cur.category.label}")
+                            m = m.copy(category = cur.category, storage = cur.storage)
+                        }
+                        make(cur.key, lines[idx], cur.price, m.name, m.brand, m.category, m.storage, MatchSource.AI, purchase, chain)
                     }
-                    out[idx] = withAiDays(make(cur.key, lines[idx], cur.price, m.name, m.brand, m.category, m.storage, MatchSource.AI, purchase, chain), r, purchase)
+                    val days = aiDays(base, r) { log?.add("#${idx + 1}: $it") }
+                    out[idx] = if (days != null) {
+                        expiryFrom[idx] = "the AI's estimate"
+                        base.copy(expiry = purchase.plusDays(days.toLong()))
+                    } else base
+                    log?.add("    -> ${describe(out[idx], purchase, expiryFrom[idx])}")
                 }
                 done += batch.size
                 onProgress(Progress.Ai(done, needsAi.size))
             }
         }
-        return out.mapIndexed { i, d -> d.copy(raw = parsedLines[i].name) }
+        val result = out.mapIndexed { i, d -> d.copy(raw = parsedLines[i].name) }
+        if (log != null) {
+            log.section("Ready to check")
+            result.forEachIndexed { i, d ->
+                log.add("#${i + 1} ${ScanLog.quantity(d.quantity)}${ScanLog.money(d.price)} ${describe(d, purchase, expiryFrom[i])} (${d.source.label})")
+            }
+        }
+        return result
     }
 
     private fun needsShelfLife(d: DraftItem) =
         d.category in UNCERTAIN_LIFE && d.storage != Storage.NONE && ShelfLife.lookup(d.name, d.category) == null
 
-    /** Use the AI's days only where the table has nothing, the AI meant the same storage, and the number is sane. */
-    private fun withAiDays(d: DraftItem, r: AiPrompts.AiItem, purchase: LocalDate): DraftItem {
-        if (!needsShelfLife(d)) return d
+    /**
+     * The AI's days, used only where the table has nothing, the AI meant the same storage, and the
+     * number is sane; [note] hears why an answer was not used.
+     */
+    private fun aiDays(d: DraftItem, r: AiPrompts.AiItem, note: (String) -> Unit = {}): Int? {
+        if (!needsShelfLife(d)) return null
         val aiStorage = runCatching { Storage.valueOf(r.storage?.trim()?.uppercase() ?: "") }.getOrNull()
-        if (aiStorage != null && aiStorage != d.storage) return d
-        val days = AiPrompts.plausibleDays(r.days, d.storage) ?: return d
-        return d.copy(expiry = purchase.plusDays(days.toLong()))
+        if (aiStorage != null && aiStorage != d.storage) {
+            note("its days were for the ${aiStorage.label.lowercase()}, not the ${d.storage.label.lowercase()}: not used")
+            return null
+        }
+        return AiPrompts.plausibleDays(r.days, d.storage)
+            .also { if (it == null) note("${r.days ?: "no"} days doesn't fit the ${d.storage.label.lowercase()}: not used") }
+    }
+
+    /** "Greek Yogurt [Friendly Farms], Dairy, Fridge, expires 2027-01-24 (40 days, shelf-life table)" */
+    private fun describe(d: DraftItem, purchase: LocalDate, expiryFrom: String?): String = buildString {
+        append('"').append(d.name).append('"')
+        if (d.brand.isNotBlank()) append(" [").append(d.brand).append(']')
+        append(", ").append(d.category.label)
+        if (d.storage != Storage.NONE) append(", ").append(d.storage.label)
+        d.expiry?.let { e ->
+            val from = expiryFrom
+                ?: if (ShelfLife.specificDays(d.name, d.category, d.storage) != null) "shelf-life table" else "${d.category.label} default"
+            append(", expires ").append(e).append(" (").append(ChronoUnit.DAYS.between(purchase, e)).append(" days, ").append(from).append(')')
+        }
+        if (!d.include) append(", left out as a fee")
     }
 
     private fun make(
@@ -224,14 +325,17 @@ class Enricher(
         )
     }
 
-    private suspend fun classify(store: String?, chain: StoreInfo?, raws: List<String>): List<AiPrompts.AiItem?> {
-        val reply = llm.complete(
-            system = AiPrompts.CLASSIFY_SYSTEM,
-            prompt = AiPrompts.classifyPrompt(chain?.name ?: store, raws, chain?.brands),
-            maxTokens = 120 * raws.size,
-        )
+    private suspend fun classify(store: String?, chain: StoreInfo?, raws: List<String>, log: ScanLog?): List<AiPrompts.AiItem?> {
+        val prompt = AiPrompts.classifyPrompt(chain?.name ?: store, raws, chain?.brands)
+        log?.block("Prompt:", prompt)
+        val t0 = System.nanoTime()
+        val reply = llm.complete(system = AiPrompts.CLASSIFY_SYSTEM, prompt = prompt, maxTokens = 120 * raws.size)
+        log?.block("Reply after ${ScanLog.since(t0)}:", reply)
         return AiPrompts.parseClassify(reply, raws.size)
     }
+
+    private fun scoreText(m: MatchResult) =
+        String.format(Locale.US, " (score %.2f, %d%% of its words found)", m.score, (m.coverage * 100).roundToInt())
 
     companion object {
         /**
