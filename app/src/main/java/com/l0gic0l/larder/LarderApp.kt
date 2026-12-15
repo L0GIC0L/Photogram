@@ -39,6 +39,12 @@ class LarderApp : Application() {
         container = AppContainer(this)
         Notifications.createChannel(this)
         container.scope.launch {
+            // Shelf-life rules improved in 1.0.3: refresh estimated dates once.
+            val flag = java.io.File(filesDir, "estimates_v2")
+            if (!flag.exists()) runCatching { container.repo.reEstimateExpiries(); flag.writeText("done") }
+                .onFailure { android.util.Log.w("Larder", "Could not refresh dates", it) }
+        }
+        container.scope.launch {
             runCatching { ExpiryWorker.schedule(this@LarderApp, container.settings.current().reminderHour) }
                 .onFailure { android.util.Log.w("Larder", "Could not schedule reminders", it) }
         }

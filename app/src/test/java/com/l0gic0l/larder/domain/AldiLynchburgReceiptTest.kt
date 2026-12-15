@@ -84,3 +84,19 @@ Mastercard  $ 104.14
         }
     }
 }
+
+class TotalsReadAsItemsTest {
+    private val base = listOf("ALDI", "BANANAS 0.50 FB", "MILK 2.89 FB", "EGGS 1.65 FB")
+
+    @Test fun subtotalWithBrokenSpacingIsNotAnItem() {
+        val r = ReceiptParser.parse(base + listOf("SUBTOT AL 5.04", "T O T A L 5.04"))
+        assertEquals(3, r.lines.size)
+        assertEquals(5.04, r.subtotal!!, 0.001)
+        assertEquals(5.04, r.total!!, 0.001)
+    }
+
+    @Test fun unrecognisableTotalsRowIsDroppedBecauseItEqualsTheSumOfTheRest() {
+        val r = ReceiptParser.parse(base + listOf("5UBT0TXL 5.04"))
+        assertEquals(listOf("BANANAS", "MILK", "EGGS"), r.lines.map { it.name })
+    }
+}

@@ -5,6 +5,7 @@ import com.l0gic0l.larder.ai.LlmService
 import com.l0gic0l.larder.domain.Abbreviations
 import com.l0gic0l.larder.domain.AiPrompts
 import com.l0gic0l.larder.domain.Category
+import com.l0gic0l.larder.domain.ShelfLife
 import com.l0gic0l.larder.domain.CategoryRules
 import com.l0gic0l.larder.domain.Kind
 import com.l0gic0l.larder.domain.ParsedLine
@@ -33,13 +34,17 @@ data class DraftItem(
     val edited: Boolean = false,
 )
 
-fun estimateExpiry(category: Category, storage: Storage, from: LocalDate): LocalDate? =
-    category.shelfLifeDays(storage)?.let { from.plusDays(it.toLong()) }
+fun estimateExpiry(category: Category, storage: Storage, from: LocalDate, name: String = ""): LocalDate? =
+    ShelfLife.days(name, category, storage)?.let { from.plusDays(it.toLong()) }
+
+/** Storage for a food item: the product's usual place (onions: pantry), else the category default. */
+fun defaultStorageFor(name: String, category: Category): Storage =
+    ShelfLife.preferredStorage(name, category) ?: category.defaultStorage
 
 fun DraftItem.withCategory(c: Category, purchase: LocalDate): DraftItem {
-    val st = if (c.kind == Kind.FOOD) (if (storage == Storage.NONE) c.defaultStorage else storage) else Storage.NONE
+    val st = if (c.kind == Kind.FOOD) (if (storage == Storage.NONE) defaultStorageFor(name, c) else storage) else Storage.NONE
     return copy(
-        category = c, storage = st, expiry = estimateExpiry(c, st, purchase),
+        category = c, storage = st, expiry = estimateExpiry(c, st, purchase, name),
         returnBy = c.returnDays?.let { purchase.plusDays(it.toLong()) },
         warrantyUntil = c.warrantyDays?.let { purchase.plusDays(it.toLong()) },
         include = c != Category.FEE, edited = true,
@@ -47,7 +52,7 @@ fun DraftItem.withCategory(c: Category, purchase: LocalDate): DraftItem {
 }
 
 fun DraftItem.withStorage(s: Storage, purchase: LocalDate) =
-    copy(storage = s, expiry = estimateExpiry(category, s, purchase), edited = true)
+    copy(storage = s, expiry = estimateExpiry(category, s, purchase, name), edited = true)
 
 class Enricher(
     private val catalog: Catalog,
@@ -61,22 +66,25 @@ class Enricher(
 
     suspend fun enrich(
         store: String?,
-        lines: List<ParsedLine>,
+        parsedLines: List<ParsedLine>,
         purchase: LocalDate,
         onProgress: (Progress) -> Unit = {},
         skipAi: () -> Boolean = { false },
     ): List<DraftItem> {
         onProgress(Progress.Step("Matching products"))
         val matcher: ProductMatcher = catalog.matcher()
+        // Undo OCR word splits ("Whi te Rice") before matching; the review screen still shows the OCR text.
+        val lines = parsedLines.map { it.copy(name = matcher.repairOcr(it.name)) }
         val out = ArrayList<DraftItem>(lines.size)
         val needsAi = mutableListOf<Int>()
+        val lifeOnly = mutableSetOf<Int>()
 
         lines.forEachIndexed { idx, line ->
             val key = idx.toLong()
             val price = (line.price - line.discount).coerceAtLeast(0.0)
-            val alias = aliases.get(aliasKey(line.name))
+            val alias = aliases.get(aliasKey(parsedLines[idx].name)) ?: aliases.get(aliasKey(line.name))
             val draft: DraftItem = when {
-                alias != null -> make(key, line, price, alias.name, alias.brand, alias.category, alias.storage, MatchSource.LEARNED, purchase)
+                alias != null -> make(key, line, price, alias.name, alias.brand, alias.category, alias.storage, MatchSource.LEARNED, purchase, keepStorage = true)
                 else -> {
                     val byCode = line.code?.let { matcher.byBarcode(it) }
                     val m = byCode?.let { com.l0gic0l.larder.domain.MatchResult(it, 1.0) }
@@ -103,7 +111,10 @@ class Enricher(
                 }
             }
             out += draft
+            // Fresh food the shelf-life table doesn't know (sour cream, kimchi...): let the AI judge.
+            if (idx !in needsAi && needsShelfLife(draft)) { needsAi += idx; lifeOnly += idx }
         }
+        needsAi.sort()
 
         if (needsAi.isNotEmpty() && llm.isAvailable()) {
             onProgress(Progress.Step("Asking the on-device AI"))
@@ -122,31 +133,55 @@ class Enricher(
                 batch.forEachIndexed { j, idx ->
                     val r = results.getOrNull(j) ?: return@forEachIndexed
                     val cur = out[idx]
+                    if (idx in lifeOnly) {
+                        // Already named and placed; only the shelf life was in question.
+                        out[idx] = withAiDays(cur, r, purchase)
+                        return@forEachIndexed
+                    }
                     var m = Resolve.mergeAi(Resolved(cur.name, cur.brand, cur.category, cur.storage), r, lines[idx].name)
                     // A fee is a few cents (bag fee, deposit). Never let the AI hide a real purchase as one.
                     if (m.category == Category.FEE && cur.price >= 1.0 && cur.category != Category.FEE) {
                         m = m.copy(category = cur.category, storage = cur.storage)
                     }
-                    out[idx] = make(cur.key, lines[idx], cur.price, m.name, m.brand, m.category, m.storage, MatchSource.AI, purchase)
+                    out[idx] = withAiDays(make(cur.key, lines[idx], cur.price, m.name, m.brand, m.category, m.storage, MatchSource.AI, purchase), r, purchase)
                 }
                 done += batch.size
                 onProgress(Progress.Ai(done, needsAi.size))
             }
         }
-        return out
+        return out.mapIndexed { i, d -> d.copy(raw = parsedLines[i].name) }
+    }
+
+    private fun needsShelfLife(d: DraftItem) =
+        d.category in UNCERTAIN_LIFE && d.storage != Storage.NONE && ShelfLife.lookup(d.name, d.category) == null
+
+    /** Use the AI's days only where the table has nothing, the AI meant the same storage, and the number is sane. */
+    private fun withAiDays(d: DraftItem, r: AiPrompts.AiItem, purchase: LocalDate): DraftItem {
+        if (!needsShelfLife(d)) return d
+        val aiStorage = runCatching { Storage.valueOf(r.storage?.trim()?.uppercase() ?: "") }.getOrNull()
+        if (aiStorage != null && aiStorage != d.storage) return d
+        val days = AiPrompts.plausibleDays(r.days, d.storage) ?: return d
+        return d.copy(expiry = purchase.plusDays(days.toLong()))
     }
 
     private fun isAldi(store: String?) = store?.contains("aldi", ignoreCase = true) == true
 
     private fun make(
         key: Long, line: ParsedLine, price: Double, name: String, brand: String,
-        category: Category, storage: Storage, source: MatchSource, purchase: LocalDate,
+        category: Category, storage: Storage, source: MatchSource, purchase: LocalDate, keepStorage: Boolean = false,
     ): DraftItem {
-        val st = if (category.kind == Kind.FOOD) storage.takeIf { it != Storage.NONE } ?: category.defaultStorage else Storage.NONE
+        val st = if (category.kind != Kind.FOOD) Storage.NONE
+        else when (storage) {
+            // A category default ("Produce: fridge") yields to the product's usual place; an explicit
+            // choice (the AI saying FREEZER, a learned correction) is kept.
+            Storage.NONE -> defaultStorageFor(name, category)
+            category.defaultStorage -> if (keepStorage) storage else defaultStorageFor(name, category)
+            else -> storage
+        }
         return DraftItem(
             key = key, raw = line.name, name = name, brand = brand, category = category, storage = st,
             quantity = line.quantity, price = price,
-            expiry = estimateExpiry(category, st, purchase),
+            expiry = estimateExpiry(category, st, purchase, name),
             returnBy = category.returnDays?.let { purchase.plusDays(it.toLong()) },
             warrantyUntil = category.warrantyDays?.let { purchase.plusDays(it.toLong()) },
             source = source, code = line.code ?: "", include = category != Category.FEE,
@@ -171,5 +206,13 @@ class Enricher(
 
         /** Catalog matches below this score keep the receipt's wording for the name. */
         const val STRONG_MATCH = 0.75
+
+        /**
+         * Categories where a flat default is often far off and the AI's sense of the product helps.
+         * Raw meat, poultry and fish stay on the cautious category defaults on purpose.
+         */
+        val UNCERTAIN_LIFE = setOf(
+            Category.PRODUCE, Category.FRUIT, Category.DAIRY, Category.CHEESE, Category.DELI, Category.BAKERY,
+        )
     }
 }

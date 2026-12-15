@@ -145,7 +145,7 @@ fun ItemEditorDialog(
                     val st = if (c.kind == Kind.FOOD) (if (f.storage == Storage.NONE || f.category.kind != Kind.FOOD) c.defaultStorage else f.storage) else Storage.NONE
                     f = f.copy(
                         category = c, storage = st,
-                        expiry = if (f.expiryManual) f.expiry else estimateExpiry(c, st, f.purchase),
+                        expiry = if (f.expiryManual) f.expiry else estimateExpiry(c, st, f.purchase, f.name),
                         returnBy = c.returnDays?.let { f.purchase.plusDays(it.toLong()) } ?: f.returnBy,
                         warrantyUntil = c.warrantyDays?.let { f.purchase.plusDays(it.toLong()) } ?: f.warrantyUntil,
                     )
@@ -154,7 +154,7 @@ fun ItemEditorDialog(
                 if (f.category.kind == Kind.FOOD) {
                     Text("Kept in", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                     StoragePicker(f.storage) { s ->
-                        f = f.copy(storage = s, expiry = if (f.expiryManual) f.expiry else estimateExpiry(f.category, s, f.purchase))
+                        f = f.copy(storage = s, expiry = if (f.expiryManual) f.expiry else estimateExpiry(f.category, s, f.purchase, f.name))
                     }
                 }
 

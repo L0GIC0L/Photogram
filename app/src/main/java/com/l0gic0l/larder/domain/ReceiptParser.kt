@@ -48,6 +48,7 @@ object ReceiptParser {
     private val stopWords = listOf(
         "SUBTOTAL", "SUB TOTAL", "SUB-TOTAL", "TOTAL", "BALANCE", "AMOUNT DUE", "TAX",
     )
+    private val squashedStops = listOf("SUBTOTAL", "TOTAL", "BALANCE", "AMOUNTDUE")
     private val skipWords = listOf(
         "CHANGE", "CASH", "VISA", "MASTERCARD", "AMEX", "DISCOVER", "DEBIT", "CREDIT", "TENDER", "PAYMENT",
         "APPROVED", "AUTH", "ACCT", "ACCOUNT", "CARD", "REF#", "REF:", "REF NO", "TRANS", "TERMINAL", "CASHIER", "REGISTER", "STORE #",
@@ -75,13 +76,15 @@ object ReceiptParser {
             val priceMatch = priceAtEnd.find(row)
             val price = priceMatch?.let { parseMoney(it.groupValues[1], negative = it.groupValues[2] == "-") }
 
-            // Totals section
-            val stop = stopWords.firstOrNull { upper.contains(it) }
+            // Totals section. OCR often breaks these words on wide receipt fonts ("SUBTOT AL",
+            // "T O T A L"), so the long ones are also checked with the spaces taken out.
+            val squashed = upper.replace(" ", "")
+            val stop = stopWords.firstOrNull { upper.contains(it) } ?: squashedStops.firstOrNull { squashed.contains(it) }
             if (stop != null && price != null && !discountWords.any { upper.contains(it) }) {
                 when {
-                    upper.contains("SUB") -> subtotal = price
-                    upper.contains("TAX") && !upper.contains("TOTAL") -> tax = (tax ?: 0.0) + price
-                    upper.contains("TOTAL") || upper.contains("BALANCE") || upper.contains("AMOUNT DUE") -> {
+                    squashed.contains("SUB") && squashed.contains("TOT") -> subtotal = price
+                    upper.contains("TAX") && !squashed.contains("TOTAL") -> tax = (tax ?: 0.0) + price
+                    squashed.contains("TOTAL") || squashed.contains("BALANCE") || squashed.contains("AMOUNTDUE") -> {
                         if (total == null) total = price
                     }
                 }
@@ -139,7 +142,21 @@ object ReceiptParser {
             lines += ParsedLine(raw = row, name = namePart, price = price, quantity = qty, code = code)
         }
 
-        return ParsedReceipt(store, date, subtotal, tax, total, lines)
+        return ParsedReceipt(store, date, subtotal, tax, total, dropTotalsReadAsItems(lines, subtotal, total))
+    }
+
+    /**
+     * Safety net: a "line" whose price equals the sum of all the others, or the receipt's
+     * subtotal/total, is a totals row the OCR garbled beyond recognition. Drop it.
+     */
+    private fun dropTotalsReadAsItems(lines: List<ParsedLine>, subtotal: Double?, total: Double?): List<ParsedLine> {
+        if (lines.size < 3) return lines
+        val sum = lines.sumOf { it.price - it.discount }
+        return lines.filterNot { l ->
+            val rest = sum - (l.price - l.discount)
+            val near = { x: Double? -> x != null && kotlin.math.abs(l.price - x) < 0.015 }
+            l.price > 0 && (kotlin.math.abs(l.price - rest) < 0.015 || (near(subtotal) && rest > 0) || near(total))
+        }
     }
 
     /** OCR sometimes puts a name and its price on separate rows: "BANANAS" / "1.29". Join them back up. */

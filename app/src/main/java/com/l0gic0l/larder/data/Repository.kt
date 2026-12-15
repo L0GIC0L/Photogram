@@ -73,9 +73,23 @@ class Repository(
         if (addToList) addToShopping(item.name, item.category)
     }
 
+    /**
+     * Recomputes estimated dates with the current shelf-life table. Dates the user entered or
+     * scanned, and opened items, are left alone. Returns how many items changed.
+     */
+    suspend fun reEstimateExpiries(): Int {
+        var changed = 0
+        for (item in items.activeNow()) {
+            if (!item.expiryEstimated || item.openedDate != null || item.category.kind != Kind.FOOD) continue
+            val fresh = estimateExpiry(item.category, item.storage, item.purchaseDate, item.name) ?: continue
+            if (fresh != item.expiryDate) { items.upsert(item.copy(expiryDate = fresh)); changed++ }
+        }
+        return changed
+    }
+
     /** Moves food between fridge/freezer/pantry and re-estimates the date from today. */
     suspend fun move(item: ItemEntity, storage: Storage) {
-        val newExpiry = if (item.expiryEstimated) estimateExpiry(item.category, storage, LocalDate.now()) ?: item.expiryDate else item.expiryDate
+        val newExpiry = if (item.expiryEstimated) estimateExpiry(item.category, storage, LocalDate.now(), item.name) ?: item.expiryDate else item.expiryDate
         items.upsert(item.copy(storage = storage, expiryDate = newExpiry))
     }
 

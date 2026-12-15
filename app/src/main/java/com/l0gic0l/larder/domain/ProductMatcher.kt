@@ -29,6 +29,14 @@ class ProductMatcher(private val products: List<CatalogProduct>) {
 
     val size get() = products.size
 
+    /** Every word in the catalog's product names, lowercase: a grocery dictionary. */
+    val vocabulary: Set<String> by lazy { products.flatMap { it.tokens }.toSet() }
+
+    /** Rejoins words the OCR split ("Whi te Rice" -> "White Rice") using the catalog's words. */
+    fun repairOcr(name: String): String = OcrRepair.repair(name) { w ->
+        listOf(w, w.removeSuffix("s"), w.removeSuffix("es")).any { it.length >= 3 && it in vocabulary } || Abbreviations.isPlainWord(w)
+    }
+
     fun byBarcode(code: String): CatalogProduct? = byCode[code] ?: byCode[code.trimStart('0')]
 
     fun search(text: String, limit: Int = 20): List<CatalogProduct> {

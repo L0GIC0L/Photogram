@@ -96,6 +96,18 @@ object Abbreviations {
         return toks.isNotEmpty() && toks.all { t -> t in map || t.any(Char::isDigit) || plain(t.lowercase()) }
     }
 
+    /** True for a whole word (not an abbreviation) of 3+ letters, plurals included. */
+    fun isPlainWord(w: String): Boolean {
+        val l = w.lowercase()
+        return listOf(l, l.removeSuffix("s"), l.removeSuffix("es")).any { it.length >= 3 && it in plainWords }
+    }
+
+    /** True for a known receipt abbreviation or a plain word (plural forms included). */
+    fun isWord(w: String): Boolean {
+        val l = w.lowercase()
+        return w.uppercase() in map || l in plainWords || l.removeSuffix("s") in plainWords || l.removeSuffix("es") in plainWords
+    }
+
     /** Full words that show up unabbreviated on receipts. */
     private val plainWords: Set<String> by lazy {
         map.values.flatMap { it.split(' ') }.toSet() + CategoryRules.vocabulary + setOf(

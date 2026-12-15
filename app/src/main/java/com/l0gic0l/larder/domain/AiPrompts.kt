@@ -11,7 +11,7 @@ import kotlinx.serialization.json.jsonPrimitive
 object AiPrompts {
     const val CLASSIFY_SYSTEM = "You are a precise shopping-receipt decoder. You answer with JSON only, no commentary."
 
-    data class AiItem(val name: String?, val brand: String?, val category: String?, val storage: String?)
+    data class AiItem(val name: String?, val brand: String?, val category: String?, val storage: String?, val days: Int? = null)
 
     fun classifyPrompt(store: String?, raws: List<String>): String = buildString {
         appendLine("Store: ${store ?: "unknown"}")
@@ -20,20 +20,23 @@ object AiPrompts {
         appendLine()
         appendLine("Each line below is a heavily abbreviated product from a shopping receipt.")
         appendLine("For each line give: the full product name in Title Case with every abbreviation written out (keep the size),")
-        appendLine("the brand if one is written or implied (empty string if none), one category, and where it is normally stored at home.")
+        appendLine("the brand if one is written or implied (empty string if none), one category, where it is normally stored at home,")
+        appendLine("and \"days\": days from purchase until the date printed on a SEALED, unopened package (not after opening).")
+        appendLine("Sealed dairy usually has 2-5 weeks, whole fresh vegetables about 1 week, raw meat 2-3 days. 0 if not food.")
         appendLine("Common store brands: GV = Great Value, KS = Kirkland Signature, MM = Member's Mark, EQ = Equate, MS = Mainstays,")
         appendLine("UP = up&up, GG = Good & Gather, SN = Simply Nature, FF = Friendly Farms, HF = Happy Farms, SS = Specially Selected.")
         appendLine("Wine, beer and spirits are ALCOHOL. Cookies, chips and candy are SNACKS. Bag fees, deposits and coupons are FEE.")
         appendLine()
         appendLine("Examples:")
-        appendLine("WHL WHT BRD 20OZ -> {\"name\":\"Whole Wheat Bread 20 oz\",\"brand\":\"\",\"category\":\"BAKERY\",\"storage\":\"PANTRY\"}")
-        appendLine("GV FRZN PEAS 12OZ -> {\"name\":\"Frozen Peas 12 oz\",\"brand\":\"Great Value\",\"category\":\"FROZEN\",\"storage\":\"FREEZER\"}")
-        appendLine("GRND TRKY 93/7 -> {\"name\":\"Ground Turkey 93/7\",\"brand\":\"\",\"category\":\"POULTRY\",\"storage\":\"FRIDGE\"}")
-        appendLine("DAWN DSH SOAP -> {\"name\":\"Dish Soap\",\"brand\":\"Dawn\",\"category\":\"CLEANING\",\"storage\":\"NONE\"}")
-        appendLine("DW 2X4X8 STUD -> {\"name\":\"2x4x8 Lumber Stud\",\"brand\":\"\",\"category\":\"TOOLS\",\"storage\":\"NONE\"}")
+        appendLine("WHL WHT BRD 20OZ -> {\"name\":\"Whole Wheat Bread 20 oz\",\"brand\":\"\",\"category\":\"BAKERY\",\"storage\":\"PANTRY\",\"days\":7}")
+        appendLine("GV FRZN PEAS 12OZ -> {\"name\":\"Frozen Peas 12 oz\",\"brand\":\"Great Value\",\"category\":\"FROZEN\",\"storage\":\"FREEZER\",\"days\":365}")
+        appendLine("FF GRK YGRT 32OZ -> {\"name\":\"Greek Yogurt 32 oz\",\"brand\":\"Friendly Farms\",\"category\":\"DAIRY\",\"storage\":\"FRIDGE\",\"days\":40}")
+        appendLine("GRND TRKY 93/7 -> {\"name\":\"Ground Turkey 93/7\",\"brand\":\"\",\"category\":\"POULTRY\",\"storage\":\"FRIDGE\",\"days\":2}")
+        appendLine("DAWN DSH SOAP -> {\"name\":\"Dish Soap\",\"brand\":\"Dawn\",\"category\":\"CLEANING\",\"storage\":\"NONE\",\"days\":0}")
+        appendLine("DW 2X4X8 STUD -> {\"name\":\"2x4x8 Lumber Stud\",\"brand\":\"\",\"category\":\"TOOLS\",\"storage\":\"NONE\",\"days\":0}")
         appendLine()
         appendLine("Reply with ONLY a JSON array, one object per line in the same order, each with an \"i\" field for the line number:")
-        appendLine("""[{"i":1,"name":"...","brand":"...","category":"...","storage":"..."}]""")
+        appendLine("""[{"i":1,"name":"...","brand":"...","category":"...","storage":"...","days":0}]""")
         appendLine()
         appendLine("Lines:")
         raws.forEachIndexed { i, r -> appendLine("${i + 1}. $r") }
@@ -45,7 +48,10 @@ object AiPrompts {
         val start = reply.indexOf('[')
         val end = reply.lastIndexOf(']')
         if (start < 0 || end <= start) return emptyList()
-        val arr = runCatching { json.parseToJsonElement(reply.substring(start, end + 1)) as JsonArray }.getOrNull()
+        val body = reply.substring(start, end + 1)
+        // Small models sometimes drop the commas between objects ("}\n{"); put them back before giving up.
+        val arr = runCatching { json.parseToJsonElement(body) as JsonArray }.getOrNull()
+            ?: runCatching { json.parseToJsonElement(body.replace(Regex("\\}\\s*\\{"), "},{")) as JsonArray }.getOrNull()
             ?: return emptyList()
         val result = arrayOfNulls<AiItem>(expected)
         arr.forEachIndexed { pos, el ->
@@ -57,9 +63,21 @@ object AiPrompts {
                     brand = o["brand"]?.jsonPrimitive?.contentOrNull,
                     category = o["category"]?.jsonPrimitive?.contentOrNull,
                     storage = o["storage"]?.jsonPrimitive?.contentOrNull,
+                    days = o["days"]?.jsonPrimitive?.let { it.intOrNull ?: it.contentOrNull?.filter(Char::isDigit)?.take(4)?.toIntOrNull() },
                 )
             }
         }
         return result.toList()
+    }
+
+    /** The AI's shelf-life answer, if it is believable for where the item is kept. */
+    fun plausibleDays(days: Int?, storage: Storage): Int? {
+        val range = when (storage) {
+            Storage.FRIDGE -> 1..120
+            Storage.FREEZER -> 7..730
+            Storage.PANTRY -> 1..1095
+            Storage.NONE -> return null
+        }
+        return days?.takeIf { it in range }
     }
 }
