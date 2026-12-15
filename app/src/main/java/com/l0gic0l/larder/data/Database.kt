@@ -60,6 +60,8 @@ interface ItemDao {
     @Query("SELECT * FROM items")
     suspend fun everything(): List<ItemEntity>
 
+    @Query("SELECT COUNT(*) FROM items") suspend fun count(): Int
+
     @Insert suspend fun insert(item: ItemEntity): Long
     @Insert suspend fun insertAll(items: List<ItemEntity>): List<Long>
     @Upsert suspend fun upsert(item: ItemEntity): Long
@@ -94,6 +96,12 @@ interface ReceiptDao {
 
     @Query("SELECT * FROM receipts WHERE date = :date")
     suspend fun onDate(date: LocalDate): List<ReceiptEntity>
+
+    @Query("SELECT COUNT(*) FROM receipts") suspend fun count(): Int
+
+    /** After a restore onto another phone: photo paths start with this phone's app folder. */
+    @Query("UPDATE receipts SET imagePaths = REPLACE(imagePaths, :from, :to)")
+    suspend fun movePhotos(from: String, to: String)
 
     @Insert suspend fun insert(r: ReceiptEntity): Long
     @Upsert suspend fun upsert(r: ReceiptEntity): Long

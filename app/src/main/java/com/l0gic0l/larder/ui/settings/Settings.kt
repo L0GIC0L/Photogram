@@ -1,6 +1,19 @@
 package com.l0gic0l.larder.ui.settings
 
+import android.app.Activity
+import android.content.ContextWrapper
 import android.content.Intent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.mutableStateOf
+import com.l0gic0l.larder.data.Backup
+import com.l0gic0l.larder.data.BackupInfo
+import com.l0gic0l.larder.ui.components.long
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -63,6 +76,48 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
     val aliases by vm.aliasCount.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) scope.launch {
+            val r = runCatching { vm.backup(uri) }
+            Toast.makeText(
+                ctx, r.fold({ "Backed up ${it.receipts} receipts and ${it.items} items" }, { "Backup failed: ${it.message}" }), Toast.LENGTH_LONG,
+            ).show()
+        }
+    }
+    var staged by remember { mutableStateOf<Result<BackupInfo>?>(null) }
+    val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) scope.launch { staged = runCatching { vm.stageRestore(uri) } }
+    }
+    staged?.let { r ->
+        r.onSuccess { info ->
+            val made = runCatching { Instant.parse(info.created).atZone(ZoneId.systemDefault()).toLocalDate().long() }.getOrDefault(info.created)
+            AlertDialog(
+                onDismissRequest = { vm.discardRestore(); staged = null },
+                title = { Text("Replace everything with this backup?") },
+                text = {
+                    Text(
+                        "Backup made $made with Larder ${info.appVersion}: ${info.receipts} receipts and ${info.items} items. " +
+                            "What Larder holds now is replaced by it; receipts waiting in the scan queue stay. Larder restarts to finish.",
+                    )
+                },
+                confirmButton = {
+                    TextButton({
+                        vm.confirmRestore(info)
+                        generateSequence(ctx) { (it as? ContextWrapper)?.baseContext }.filterIsInstance<Activity>().firstOrNull()
+                            ?.let(Backup::restart)
+                    }) { Text("Restore and restart") }
+                },
+                dismissButton = { TextButton({ vm.discardRestore(); staged = null }) { Text("Cancel") } },
+            )
+        }.onFailure { e ->
+            AlertDialog(
+                onDismissRequest = { staged = null },
+                title = { Text("Can't restore that file") },
+                text = { Text(e.message ?: "Unknown error") },
+                confirmButton = { TextButton({ staged = null }) { Text("OK") } },
+            )
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -116,6 +171,22 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
             Toggle("Match wallpaper colours", "Material You dynamic colour", s.dynamicColor, vm::setDynamic)
 
             Heading("Data")
+            ListItem(
+                headlineContent = { Text("Back up everything") },
+                supportingContent = { Text("Receipts, items, photos and what Larder has learned, in one file. Keep it on Drive to move to a new phone.") },
+                trailingContent = { OutlinedButton({ backupLauncher.launch("Larder backup ${LocalDate.now()}.zip") }) { Text("Back up") } },
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+            )
+            ListItem(
+                headlineContent = { Text("Restore a backup") },
+                supportingContent = { Text("Replaces what Larder holds now with the backup's receipts and items.") },
+                trailingContent = {
+                    OutlinedButton({ restoreLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }) {
+                        Text("Restore")
+                    }
+                },
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+            )
             ListItem(
                 headlineContent = { Text("Export everything as CSV") },
                 supportingContent = { Text("Opens the share sheet: save to Drive, email, open in Sheets") },

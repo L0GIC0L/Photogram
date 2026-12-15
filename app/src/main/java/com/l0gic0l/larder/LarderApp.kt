@@ -3,6 +3,7 @@ package com.l0gic0l.larder
 import android.app.Application
 import com.l0gic0l.larder.ai.LlmService
 import com.l0gic0l.larder.ai.ModelManager
+import com.l0gic0l.larder.data.Backup
 import com.l0gic0l.larder.data.Catalog
 import com.l0gic0l.larder.data.Enricher
 import com.l0gic0l.larder.data.LarderDatabase
@@ -30,6 +31,7 @@ class AppContainer(app: Application) {
     val enricher = Enricher(catalog, db.aliases(), llm)
     val ocr = Ocr(app)
     val queue = ScanQueue(app, repo, ocr, enricher, llm)
+    val backup = Backup(app, db)
 }
 
 class LarderApp : Application() {
@@ -44,6 +46,8 @@ class LarderApp : Application() {
     override fun onCreate() {
         super.onCreate()
         CrashLog.install(this)
+        // A restore the user confirmed goes in place before the database opens.
+        Backup.applyPending(this)
         container = AppContainer(this)
         Notifications.createChannel(this)
         ScanWorker.createChannels(this)
@@ -58,6 +62,9 @@ class LarderApp : Application() {
         })
         // Receipts still waiting from last time (app closed or killed mid-read) carry on.
         if (container.queue.hasQueued()) runCatching { ScanWorker.start(this) }
+        container.scope.launch {
+            container.backup.finishRestore(keep = container.queue.jobs.value.flatMap { it.images }.toSet())
+        }
         container.scope.launch {
             // Shelf-life rules improved in 1.0.3: refresh estimated dates once.
             val flag = java.io.File(filesDir, "estimates_v2")

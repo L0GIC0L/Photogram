@@ -174,6 +174,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setOnboarded() = viewModelScope.launch { c.settings.setOnboarded() }
     fun clearAliases() = viewModelScope.launch { repo.aliases.clear() }
     suspend fun exportCsv(): File = repo.exportCsv()
+    suspend fun backup(to: Uri) = c.backup.write(to)
+    suspend fun stageRestore(from: Uri) = c.backup.stage(from)
+    fun confirmRestore(info: com.l0gic0l.larder.data.BackupInfo) = c.backup.confirmStaged(info)
+    fun discardRestore() = c.backup.discardStaged()
 
     val testResult = MutableStateFlow<String?>(null)
     fun testModel() = viewModelScope.launch {
