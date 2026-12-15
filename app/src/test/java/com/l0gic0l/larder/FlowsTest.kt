@@ -86,15 +86,15 @@ class FlowsTest {
         walk(root, 0)
     }
 
+    /**
+     * Lets the main thread run while waiting, as it would on a phone. Settings writes and view-model
+     * work come back to it between steps; Robolectric only runs it when told to.
+     */
     private fun waitUntil(what: String, timeout: Long = 10_000, condition: () -> Boolean) {
-        try { compose.waitUntil(timeout, condition) } catch (e: Throwable) {
+        try { compose.waitUntil(timeout) { shadowOf(Looper.getMainLooper()).idle(); condition() } } catch (e: Throwable) {
             throw AssertionError("Waited for $what (${e.javaClass.simpleName}: ${e.message?.take(300)}). On screen:\n" + dump(), e)
         }
     }
-
-    /** For view-model work that comes back to the main thread between steps: let it run while waiting. */
-    private fun waitWithMain(what: String, condition: () -> Boolean) =
-        waitUntil(what) { shadowOf(Looper.getMainLooper()).idle(); condition() }
 
     private fun waitForText(text: String, timeout: Long = 10_000) =
         waitUntil("\"$text\"", timeout) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
@@ -258,9 +258,9 @@ class FlowsTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             click("Greek Yogurt")
             click("Used up")
-            waitWithMain("on the shopping list") { onList() }
+            waitUntil("on the shopping list") { onList() }
             click("Back in stock")
-            waitWithMain("off the shopping list again") { !onList() }
+            waitUntil("off the shopping list again") { !onList() }
             assertEquals(ItemStatus.ACTIVE, items().single().status)
         }
     }
