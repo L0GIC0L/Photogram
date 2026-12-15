@@ -3,7 +3,9 @@ package com.l0gic0l.larder
 import android.app.Application
 import com.l0gic0l.larder.ai.LlmService
 import com.l0gic0l.larder.ai.ModelManager
+import com.l0gic0l.larder.data.AutoBackupWorker
 import com.l0gic0l.larder.data.Backup
+import com.l0gic0l.larder.data.BackupFolder
 import com.l0gic0l.larder.data.Catalog
 import com.l0gic0l.larder.data.Enricher
 import com.l0gic0l.larder.data.LarderDatabase
@@ -33,7 +35,8 @@ class AppContainer(app: Application) {
     val enricher = Enricher(catalog, db.aliases(), llm) { if (settings.current().onlineBarcodes) onlineLookup else null }
     val ocr = Ocr(app)
     val queue = ScanQueue(app, repo, ocr, enricher, llm)
-    val backup = Backup(app, db)
+    val backup = Backup(app, db, settings)
+    val backupFolder = BackupFolder(app, settings, backup)
 }
 
 class LarderApp : Application() {
@@ -65,17 +68,19 @@ class LarderApp : Application() {
         // Receipts still waiting from last time (app closed or killed mid-read) carry on.
         if (container.queue.hasQueued()) runCatching { ScanWorker.start(this) }
         container.scope.launch {
+            // First a finished restore (it may bring back the reminder time), then the schedules.
             container.backup.finishRestore(keep = container.queue.jobs.value.flatMap { it.images }.toSet())
+            val s = container.settings.current()
+            runCatching { ExpiryWorker.schedule(this@LarderApp, s.reminderHour) }
+                .onFailure { android.util.Log.w("Larder", "Could not schedule reminders", it) }
+            if (s.autoBackup && s.backupFolder.isNotBlank()) runCatching { AutoBackupWorker.schedule(this@LarderApp, true) }
+                .onFailure { android.util.Log.w("Larder", "Could not schedule backups", it) }
         }
         container.scope.launch {
             // Shelf-life estimates changed (1.0.3, and 1.0.6 to follow printed dates): refresh estimated dates once.
             val flag = java.io.File(filesDir, "estimates_v3")
             if (!flag.exists()) runCatching { container.repo.reEstimateExpiries(); flag.writeText("done") }
                 .onFailure { android.util.Log.w("Larder", "Could not refresh dates", it) }
-        }
-        container.scope.launch {
-            runCatching { ExpiryWorker.schedule(this@LarderApp, container.settings.current().reminderHour) }
-                .onFailure { android.util.Log.w("Larder", "Could not schedule reminders", it) }
         }
     }
 }

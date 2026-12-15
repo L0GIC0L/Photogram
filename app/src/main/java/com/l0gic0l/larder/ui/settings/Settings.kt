@@ -8,8 +8,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.AlertDialog
 import androidx.compose.runtime.mutableStateOf
+import android.net.Uri
+import androidx.compose.foundation.clickable
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.saveable.rememberSaveable
 import com.l0gic0l.larder.data.Backup
+import com.l0gic0l.larder.data.BackupFolder
 import com.l0gic0l.larder.data.BackupInfo
+import java.time.format.DateTimeFormatter
 import com.l0gic0l.larder.ui.components.long
 import java.time.Instant
 import java.time.LocalDate
@@ -66,6 +72,8 @@ import com.l0gic0l.larder.data.AppSettings
 import com.l0gic0l.larder.data.ThemeMode
 import com.l0gic0l.larder.ui.MainViewModel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import com.l0gic0l.larder.domain.Stores
 
 @Composable
@@ -76,17 +84,61 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
     val aliases by vm.aliasCount.collectAsStateWithLifecycle()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    // Shown after work on a background thread: a toast must go out from the main one.
+    suspend fun toast(text: String) = withContext(Dispatchers.Main) { Toast.makeText(ctx, text, Toast.LENGTH_LONG).show() }
     val backupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) scope.launch {
             val r = runCatching { vm.backup(uri) }
-            Toast.makeText(
-                ctx, r.fold({ "Backed up ${it.receipts} receipts and ${it.items} items" }, { "Backup failed: ${it.message}" }), Toast.LENGTH_LONG,
-            ).show()
+            toast(r.fold({ "Backed up ${it.receipts} receipts and ${it.items} items" }, { "Backup failed: ${it.message}" }))
         }
     }
     var staged by remember { mutableStateOf<Result<BackupInfo>?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    fun stage(uri: Uri) = scope.launch {
+        checking = true
+        staged = runCatching { vm.stageRestore(uri) }
+        checking = false
+    }
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) scope.launch { staged = runCatching { vm.stageRestore(uri) } }
+        if (uri != null) stage(uri)
+    }
+    // Weekly backups were switched on before a folder was chosen: turn them on once it is.
+    var autoAfterPick by rememberSaveable { mutableStateOf(false) }
+    val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        if (uri != null) {
+            vm.setBackupFolder(uri)
+            if (autoAfterPick) vm.setAutoBackup(true)
+        }
+        autoAfterPick = false
+    }
+    var backingUp by remember { mutableStateOf(false) }
+    var inFolder by remember { mutableStateOf<List<BackupFolder.Entry>?>(null) }
+    if (checking) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Checking the backup…") },
+            text = { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(); Spacer(Modifier.width(16.dp)); Text("Unpacking and checking it before anything changes.") } },
+            confirmButton = {},
+        )
+    }
+    inFolder?.let { list ->
+        AlertDialog(
+            onDismissRequest = { inFolder = null },
+            title = { Text("Restore which backup?") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    list.forEach { e ->
+                        ListItem(
+                            headlineContent = { Text(whenMade(e.modified)) },
+                            supportingContent = { Text("${e.name} · ${android.text.format.Formatter.formatShortFileSize(ctx, e.size)}") },
+                            modifier = Modifier.clickable { inFolder = null; stage(e.uri) },
+                            colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
+                        )
+                    }
+                }
+            },
+            confirmButton = { TextButton({ inFolder = null }) { Text("Cancel") } },
+        )
     }
     staged?.let { r ->
         r.onSuccess { info ->
@@ -97,7 +149,7 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
                 text = {
                     Text(
                         "Backup made $made with Larder ${info.appVersion}: ${info.receipts} receipts and ${info.items} items. " +
-                            "What Larder holds now is replaced by it; receipts waiting in the scan queue stay. Larder restarts to finish.",
+                            "What Larder holds now (receipts, items and settings) is replaced by it; receipts waiting in the scan queue stay. Larder restarts to finish.",
                     )
                 },
                 confirmButton = {
@@ -177,16 +229,86 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
                 s.onlineBarcodes, vm::setOnlineBarcodes,
             )
 
-            Heading("Data")
+            Heading("Backups")
+            Text(
+                "Choose a folder once, such as one Syncthing syncs to your computer. Larder saves a full backup there " +
+                    "(receipts, items, photos, what it has learned and these settings) and keeps the newest ${BackupFolder.KEEP}. " +
+                    "To restore, on this phone or a new one, choose the same folder and pick a backup.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            val hasFolder = s.backupFolder.isNotBlank()
             ListItem(
-                headlineContent = { Text("Back up everything") },
-                supportingContent = { Text("Receipts, items, photos and what Larder has learned, in one file. Keep it on Drive to move to a new phone.") },
-                trailingContent = { OutlinedButton({ backupLauncher.launch("Larder backup ${LocalDate.now()}.zip") }) { Text("Back up") } },
+                headlineContent = { Text("Backup folder") },
+                supportingContent = { Text(if (hasFolder) BackupFolder.label(Uri.parse(s.backupFolder)) else "Not chosen yet") },
+                trailingContent = { OutlinedButton({ folderLauncher.launch(null) }) { Text(if (hasFolder) "Change" else "Choose") } },
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
             )
             ListItem(
-                headlineContent = { Text("Restore a backup") },
-                supportingContent = { Text("Replaces what Larder holds now with the backup's receipts and items.") },
+                headlineContent = { Text("Back up every week") },
+                supportingContent = {
+                    Text(
+                        when {
+                            s.lastBackupError.isNotBlank() -> "Last try didn't work: ${s.lastBackupError}"
+                            s.lastBackupAt > 0 -> "Last backup ${whenMade(s.lastBackupAt)} · " +
+                                android.text.format.Formatter.formatShortFileSize(ctx, s.lastBackupSize)
+                            else -> "Not backed up yet"
+                        },
+                        color = if (s.lastBackupError.isNotBlank()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+                trailingContent = {
+                    Switch(s.autoBackup && hasFolder, { on ->
+                        if (on && !hasFolder) { autoAfterPick = true; folderLauncher.launch(null) } else vm.setAutoBackup(on)
+                    })
+                },
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+            )
+            Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    {
+                        scope.launch {
+                            backingUp = true
+                            val r = runCatching { vm.backUpToFolder() }
+                            backingUp = false
+                            toast(r.fold({ "Saved ${it.name}" }, { it.message ?: "Backup failed" }))
+                        }
+                    },
+                    enabled = hasFolder && !backingUp,
+                ) { Text(if (backingUp) "Backing up…" else "Back up now") }
+                OutlinedButton(
+                    {
+                        scope.launch {
+                            val list = vm.backupsInFolder()
+                            if (list.isEmpty()) toast("No Larder backups in that folder yet") else inFolder = list
+                        }
+                    },
+                    enabled = hasFolder,
+                ) { Text("Restore…") }
+            }
+            ListItem(
+                headlineContent = { Text("Detailed scan logs") },
+                supportingContent = {
+                    Text("Each receipt scan writes a step-by-step log (the text read, how each line was matched, AI answers, timings) to a Logs folder inside the backup folder.")
+                },
+                trailingContent = {
+                    Switch(s.scanLogs && hasFolder, { on ->
+                        if (on && !hasFolder) Toast.makeText(ctx, "Choose a backup folder first: the logs go there", Toast.LENGTH_LONG).show()
+                        else vm.setScanLogs(on)
+                    })
+                },
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+            )
+
+            Heading("Data")
+            ListItem(
+                headlineContent = { Text("Save a backup file elsewhere") },
+                supportingContent = { Text("The same full backup as one file, wherever you choose: Drive, Downloads, a USB stick.") },
+                trailingContent = { OutlinedButton({ backupLauncher.launch("Larder backup ${LocalDate.now()}.zip") }) { Text("Save") } },
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+            )
+            ListItem(
+                headlineContent = { Text("Restore from a file") },
+                supportingContent = { Text("Replaces what Larder holds now with the backup's receipts, items and settings.") },
                 trailingContent = {
                     OutlinedButton({ restoreLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }) {
                         Text("Restore")
@@ -230,6 +352,11 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
         }
     }
 }
+
+private val made = DateTimeFormatter.ofPattern("MMM d, yyyy, h:mm a")
+
+/** "Dec 15, 2026, 11:30 AM" */
+private fun whenMade(millis: Long): String = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(made)
 
 @Composable
 private fun Heading(text: String) {

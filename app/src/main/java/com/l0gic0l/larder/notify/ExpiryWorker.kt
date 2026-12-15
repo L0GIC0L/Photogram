@@ -65,20 +65,25 @@ class ExpiryWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
 
 object Notifications {
     const val CHANNEL = "expiry"
+    const val BACKUP_CHANNEL = "backup"
+    const val BACKUP_FAILED_ID = 7001
 
     fun createChannel(context: Context) {
         val ch = NotificationChannel(CHANNEL, "Expiry reminders", NotificationManager.IMPORTANCE_DEFAULT).apply {
             description = "Daily reminder of food to use soon and closing return windows"
         }
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
+        val backup = NotificationChannel(BACKUP_CHANNEL, "Backups", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            description = "When a weekly backup to your backup folder doesn't work"
+        }
+        context.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(ch, backup))
     }
 
-    fun show(context: Context, id: Int, title: String, text: String) {
+    fun show(context: Context, id: Int, title: String, text: String, channel: String = CHANNEL) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val pi = PendingIntent.getActivity(
             context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val n = NotificationCompat.Builder(context, CHANNEL)
+        val n = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(title)
             .setContentText(text)

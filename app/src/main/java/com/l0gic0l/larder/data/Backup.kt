@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.util.Log
 import com.l0gic0l.larder.BuildConfig
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +28,8 @@ data class BackupInfo(
     val filesDir: String = "",
     val receipts: Int = 0,
     val items: Int = 0,
+    /** Reminders, theme and the like; absent in backups from before 1.0.6. */
+    val settings: BackupPrefs? = null,
 )
 
 /**
@@ -34,7 +37,7 @@ data class BackupInfo(
  * receipt photos. Restoring stages the file, then the app restarts and puts it in place before the
  * database opens, so nothing is ever swapped under a running database.
  */
-class Backup(private val context: Context, private val db: LarderDatabase) {
+class Backup(private val context: Context, private val db: LarderDatabase, private val settings: SettingsStore? = null) {
     companion object {
         const val DB_NAME = "larder.db"
         /** The database version; a backup from an older one is upgraded when it opens. */
@@ -71,23 +74,45 @@ class Backup(private val context: Context, private val db: LarderDatabase) {
         }
     }
 
-    /** Write everything to [out] (a file the user picked: Drive, Downloads…). */
+    /** Write everything to [out]: a file the user picked (Drive, Downloads…) or one in the backup folder. */
     suspend fun write(out: Uri): BackupInfo = withContext(Dispatchers.IO) {
-        // Fold the write-ahead log into the database file so one file holds everything.
-        db.openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
-        val photos = File(context.filesDir, "receipts").listFiles().orEmpty().filter { it.isFile }
-        val info = BackupInfo(
-            appVersion = BuildConfig.VERSION_NAME, schema = SCHEMA, created = Instant.now().toString(),
-            filesDir = context.filesDir.absolutePath, receipts = db.receipts().count(), items = db.items().count(),
-        )
-        context.contentResolver.openOutputStream(out, "wt")!!.use { os ->
-            ZipOutputStream(os.buffered()).use { zip ->
-                zip.putNextEntry(ZipEntry(INFO)); zip.write(json.encodeToString(BackupInfo.serializer(), info).toByteArray()); zip.closeEntry()
-                zip.putNextEntry(ZipEntry(DB_NAME)); context.getDatabasePath(DB_NAME).inputStream().use { it.copyTo(zip) }; zip.closeEntry()
-                photos.forEach { f -> zip.putNextEntry(ZipEntry("receipts/${f.name}")); f.inputStream().use { it.copyTo(zip) }; zip.closeEntry() }
+        val snapshot = snapshot()
+        try {
+            val photos = File(context.filesDir, "receipts").listFiles().orEmpty().filter { it.isFile }
+            val info = BackupInfo(
+                appVersion = BuildConfig.VERSION_NAME, schema = SCHEMA, created = Instant.now().toString(),
+                filesDir = context.filesDir.absolutePath, receipts = db.receipts().count(), items = db.items().count(),
+                settings = settings?.prefs(),
+            )
+            context.contentResolver.openOutputStream(out, "wt")!!.use { os ->
+                ZipOutputStream(os.buffered()).use { zip ->
+                    zip.putNextEntry(ZipEntry(INFO)); zip.write(json.encodeToString(BackupInfo.serializer(), info).toByteArray()); zip.closeEntry()
+                    zip.putNextEntry(ZipEntry(DB_NAME)); snapshot.inputStream().use { it.copyTo(zip) }; zip.closeEntry()
+                    photos.forEach { f -> zip.putNextEntry(ZipEntry("receipts/${f.name}")); f.inputStream().use { it.copyTo(zip) }; zip.closeEntry() }
+                }
             }
+            info
+        } finally {
+            snapshot.delete()
         }
-        info
+    }
+
+    /**
+     * A copy of the database as it is at this moment. Backups also run in the background while
+     * the app may be saving, so a plain file copy could catch the file half-updated; SQLite's
+     * VACUUM INTO writes a consistent copy (Android 11+). Older phones fold the write-ahead log in
+     * and copy the file.
+     */
+    private fun snapshot(): File {
+        val copy = File(context.cacheDir, "backup-snapshot.db").apply { delete() }
+        val sql = db.openHelper.writableDatabase
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            sql.execSQL("VACUUM INTO '" + copy.absolutePath.replace("'", "''") + "'")
+        } else {
+            sql.query("PRAGMA wal_checkpoint(TRUNCATE)").use { it.moveToFirst() }
+            context.getDatabasePath(DB_NAME).copyTo(copy, overwrite = true)
+        }
+        return copy
     }
 
     /** Unpack and check a backup without touching anything in use yet. Throws with a readable message. */
@@ -145,6 +170,7 @@ class Backup(private val context: Context, private val db: LarderDatabase) {
         if (!fixup.exists()) return@withContext
         runCatching {
             val info = json.decodeFromString(BackupInfo.serializer(), fixup.readText())
+            info.settings?.let { settings?.restorePrefs(it) }
             val photos = File(context.filesDir, "receipts")
             val old = File(info.filesDir, "receipts").absolutePath + "/"
             val new = photos.absolutePath + "/"

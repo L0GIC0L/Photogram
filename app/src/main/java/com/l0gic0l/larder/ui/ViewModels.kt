@@ -184,6 +184,23 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun exportCsv(): File = repo.exportCsv()
     suspend fun backup(to: Uri) = c.backup.write(to)
     suspend fun stageRestore(from: Uri) = c.backup.stage(from)
+
+    /** The folder for weekly backups and scan logs: kept accessible across restarts. */
+    fun setBackupFolder(uri: Uri) = viewModelScope.launch {
+        val cr = getApplication<Application>().contentResolver
+        val rw = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+        runCatching { cr.takePersistableUriPermission(uri, rw) }
+        val old = c.settings.current().backupFolder
+        if (old.isNotBlank() && old != uri.toString()) runCatching { cr.releasePersistableUriPermission(Uri.parse(old), rw) }
+        c.settings.setBackupFolder(uri.toString())
+    }
+    fun setAutoBackup(on: Boolean) = viewModelScope.launch {
+        c.settings.setAutoBackup(on)
+        runCatching { com.l0gic0l.larder.data.AutoBackupWorker.schedule(getApplication(), on) }
+    }
+    suspend fun backUpToFolder() = c.backupFolder.backUpNow()
+    suspend fun backupsInFolder() = c.backupFolder.list()
+    fun setScanLogs(on: Boolean) = viewModelScope.launch { c.settings.setScanLogs(on) }
     fun confirmRestore(info: com.l0gic0l.larder.data.BackupInfo) = c.backup.confirmStaged(info)
     fun discardRestore() = c.backup.discardStaged()
 

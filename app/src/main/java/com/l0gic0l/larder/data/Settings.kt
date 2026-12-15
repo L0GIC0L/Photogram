@@ -10,6 +10,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
 
 private val Context.dataStore by preferencesDataStore("settings")
 
@@ -28,6 +29,31 @@ data class AppSettings(
     val onboarded: Boolean = false,
     /** Ask Open Food Facts about barcodes the bundled catalogues don't know. Off until the user allows it. */
     val onlineBarcodes: Boolean = false,
+    /** The folder (a document tree the user picked) for automatic backups and scan logs; blank until chosen. */
+    val backupFolder: String = "",
+    val autoBackup: Boolean = false,
+    val lastBackupAt: Long = 0,
+    val lastBackupName: String = "",
+    val lastBackupSize: Long = 0,
+    /** Why the last backup to the folder failed; blank when it worked. */
+    val lastBackupError: String = "",
+    /** Write a step-by-step log of each receipt scan to the backup folder. */
+    val scanLogs: Boolean = false,
+)
+
+/**
+ * The preferences a backup carries to another phone. The backup folder, the model download and
+ * backup history belong to this phone and stay as they are.
+ */
+@Serializable
+data class BackupPrefs(
+    val remindDays: Int = 2,
+    val reminderHour: Int = 8,
+    val theme: String = "SYSTEM",
+    val dynamicColor: Boolean = true,
+    val useAi: Boolean = true,
+    val useGpu: Boolean = false,
+    val onlineBarcodes: Boolean = false,
 )
 
 class SettingsStore(private val context: Context) {
@@ -43,6 +69,13 @@ class SettingsStore(private val context: Context) {
         val dlModel = stringPreferencesKey("download_model")
         val onboarded = booleanPreferencesKey("onboarded")
         val online = booleanPreferencesKey("online_barcodes")
+        val folder = stringPreferencesKey("backup_folder")
+        val auto = booleanPreferencesKey("auto_backup")
+        val lastAt = longPreferencesKey("last_backup_at")
+        val lastName = stringPreferencesKey("last_backup_name")
+        val lastSize = longPreferencesKey("last_backup_size")
+        val lastError = stringPreferencesKey("last_backup_error")
+        val scanLogs = booleanPreferencesKey("scan_logs")
     }
 
     val flow: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -58,6 +91,13 @@ class SettingsStore(private val context: Context) {
             downloadModelId = p[K.dlModel] ?: "",
             onboarded = p[K.onboarded] ?: false,
             onlineBarcodes = p[K.online] ?: false,
+            backupFolder = p[K.folder] ?: "",
+            autoBackup = p[K.auto] ?: false,
+            lastBackupAt = p[K.lastAt] ?: 0,
+            lastBackupName = p[K.lastName] ?: "",
+            lastBackupSize = p[K.lastSize] ?: 0,
+            lastBackupError = p[K.lastError] ?: "",
+            scanLogs = p[K.scanLogs] ?: false,
         )
     }
 
@@ -73,4 +113,21 @@ class SettingsStore(private val context: Context) {
     suspend fun setOnboarded() = context.dataStore.edit { it[K.onboarded] = true }
     suspend fun setOnlineBarcodes(v: Boolean) = context.dataStore.edit { it[K.online] = v }
     suspend fun setDownload(id: Long, modelId: String) = context.dataStore.edit { it[K.dl] = id; it[K.dlModel] = modelId }
+    suspend fun setBackupFolder(uri: String) = context.dataStore.edit { it[K.folder] = uri; it[K.lastError] = "" }
+    suspend fun setAutoBackup(v: Boolean) = context.dataStore.edit { it[K.auto] = v }
+    suspend fun setScanLogs(v: Boolean) = context.dataStore.edit { it[K.scanLogs] = v }
+    suspend fun setBackupDone(at: Long, name: String, size: Long) = context.dataStore.edit {
+        it[K.lastAt] = at; it[K.lastName] = name; it[K.lastSize] = size; it[K.lastError] = ""
+    }
+    suspend fun setBackupFailed(why: String) = context.dataStore.edit { it[K.lastError] = why }
+
+    suspend fun prefs(): BackupPrefs = current().let {
+        BackupPrefs(it.remindDays, it.reminderHour, it.theme.name, it.dynamicColor, it.useAi, it.useGpu, it.onlineBarcodes)
+    }
+
+    suspend fun restorePrefs(p: BackupPrefs) = context.dataStore.edit {
+        it[K.remind] = p.remindDays; it[K.hour] = p.reminderHour; it[K.dyn] = p.dynamicColor
+        it[K.theme] = runCatching { ThemeMode.valueOf(p.theme) }.getOrDefault(ThemeMode.SYSTEM).name
+        it[K.ai] = p.useAi; it[K.gpu] = p.useGpu; it[K.online] = p.onlineBarcodes
+    }
 }

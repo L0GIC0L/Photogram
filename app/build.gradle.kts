@@ -106,6 +106,7 @@ dependencies {
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
     implementation(libs.work.runtime)
+    implementation(libs.androidx.documentfile)
     implementation(libs.datastore)
     implementation(libs.coil.compose)
     implementation(libs.kotlinx.serialization.json)

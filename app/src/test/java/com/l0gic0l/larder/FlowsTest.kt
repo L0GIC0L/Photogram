@@ -189,6 +189,33 @@ class FlowsTest {
         }
     }
 
+    @Test fun backUpToTheFolderThenPickABackupToRestore() {
+        val dir = File(app.filesDir, "Sync/Larder").apply { deleteRecursively(); mkdirs() }
+        runBlocking { app.container.settings.setBackupFolder(Uri.fromFile(dir).toString()) }
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                clickIcon("Settings")
+                waitForText("Back up now")
+                compose.onAllNodesWithText("Back up now").onFirst().performScrollTo()
+                click("Back up now")
+                waitUntil("a backup in the folder") { dir.list().orEmpty().any { it.endsWith(".zip") } }
+                val name = dir.list()!!.single()
+                waitForText("Last backup")
+                click("Restore…")
+                waitForText("Restore which backup?")
+                click(name)
+                waitForText("Replace everything with this backup?")
+                click("Cancel")
+                waitUntil("the restore dialog closed") {
+                    compose.onAllNodesWithText("Replace everything", substring = true).fetchSemanticsNodes().isEmpty()
+                }
+            }
+        } finally {
+            runBlocking { app.container.settings.setBackupFolder("") }
+            dir.deleteRecursively()
+        }
+    }
+
     @Test fun twoSharedPhotosAskHowToReadThem() {
         val before = app.container.queue.jobs.value.size
         val share = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_SEND_MULTIPLE).setType("image/jpeg")
