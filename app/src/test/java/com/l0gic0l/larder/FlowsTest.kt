@@ -164,6 +164,9 @@ class FlowsTest {
         ActivityScenario.launch(MainActivity::class.java).use {
             clickIcon("Search")
             compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput("drill")
+            compose.waitForIdle()
+            // While the search is still running it mustn't claim there's nothing.
+            assertEquals(dump(), 0, compose.onAllNodes(hasText("Nothing matches", substring = true)).fetchSemanticsNodes().size)
             pause(300)
             waitForText("Cordless Drill")
         }

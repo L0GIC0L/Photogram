@@ -66,4 +66,15 @@ class BackupTest {
         assertTrue(e?.message, e?.message?.contains("isn't a Larder backup") == true)
         assertFalse(File(app.filesDir, "restore_staging").exists())
     }
+
+    @Test fun aDamagedBackupSaysSoInPlainWords(): Unit = runBlocking {
+        val zip = File(app.cacheDir, "larder-backup.zip")
+        java.util.zip.ZipOutputStream(zip.outputStream()).use { z ->
+            z.putNextEntry(java.util.zip.ZipEntry("backup.json")); z.write("{\"schema\": 1, \"items\": ".toByteArray()); z.closeEntry()
+        }
+        val e = runCatching { app.container.backup.stage(Uri.fromFile(zip)) }.exceptionOrNull()
+        assertTrue(e?.message, e?.message?.contains("isn't a Larder backup") == true)
+        assertFalse(File(app.filesDir, "restore_staging").exists())
+    }
 }
+

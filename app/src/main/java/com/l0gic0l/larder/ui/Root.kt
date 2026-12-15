@@ -408,9 +408,10 @@ private fun SearchBarTop(main: MainViewModel, onClose: () -> Unit) {
 
 @Composable
 private fun SearchResults(main: MainViewModel, onOpen: (Long) -> Unit) {
-    val results by main.searchResults.collectAsStateWithLifecycle()
+    val found by main.searchResults.collectAsStateWithLifecycle()
     val q by main.query.collectAsStateWithLifecycle()
-    if (q.isNotBlank() && results.isEmpty()) {
+    val results = found.orEmpty()
+    if (q.isNotBlank() && found?.isEmpty() == true) {
         com.l0gic0l.larder.ui.components.EmptyState("🔍", "Nothing matches “$q”", "Searches names, brands, stores, notes, locations and the original receipt text.")
         return
     }

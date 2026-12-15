@@ -119,8 +119,12 @@ class Backup(private val context: Context, private val db: LarderDatabase) {
             i
         } catch (t: Throwable) {
             dir.deleteRecursively()
-            throw if (t is IllegalArgumentException || t is IllegalStateException) t
-            else IllegalStateException("Couldn't read that file as a Larder backup.", t)
+            throw when (t) {
+                // A broken backup.json (this one is an IllegalArgumentException too, with a parser's message).
+                is kotlinx.serialization.SerializationException -> IllegalStateException("That file isn't a Larder backup.", t)
+                is IllegalArgumentException, is IllegalStateException -> t
+                else -> IllegalStateException("Couldn't read that file as a Larder backup.", t)
+            }
         }
     }
 

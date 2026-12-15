@@ -42,6 +42,9 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -78,9 +81,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val aliasCount = repo.aliases.count().state(0)
 
     val query = MutableStateFlow("")
-    val searchResults = query.debounce(150).flatMapLatest { q ->
-        if (q.isBlank()) flowOf(emptyList()) else repo.items.search(q.trim())
-    }.state(emptyList())
+    /** Null until the first search has an answer: "nothing matches" only once it's known. */
+    val searchResults: StateFlow<List<ItemEntity>?> = query.debounce(150).flatMapLatest { q ->
+        if (q.isBlank()) flowOf(null) else repo.items.search(q.trim())
+    }.state(null)
 
     /** Items you have used up recently that are not back in stock: shopping suggestions. */
     val restock = combine(repo.items.history(), repo.items.active(), repo.shopping.all()) { hist, act, shop ->
@@ -90,7 +94,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         hist.filter { it.status == ItemStatus.USED && it.statusDate?.isAfter(LocalDate.now().minusDays(30)) == true }
             .filter { Prices.key(it.name) !in have && Prices.key(it.name) !in listed }
             .distinctBy { Prices.key(it.name) }.take(12)
-    }.state(emptyList())
+    }.flowOn(Dispatchers.Default).state(emptyList())
 
     val stats: StateFlow<Stats> = run {
         val today = LocalDate.now()
@@ -117,9 +121,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Every purchase, for price history and store comparisons. */
-    private val purchases: StateFlow<List<Purchase>> = repo.items.all().map { l -> l.map { it.toPurchase() } }.state(emptyList())
-    val prices: StateFlow<PriceInsights> = purchases.map { Prices.insights(it, LocalDate.now()) }.state(PriceInsights())
-    fun priceHistory(name: String) = purchases.map { Prices.history(it, name) }
+    // Worked out off the main thread: years of purchases are thousands of rows.
+    private val purchases: StateFlow<List<Purchase>> = repo.items.all().map { l -> l.map { it.toPurchase() } }.flowOn(Dispatchers.Default).state(emptyList())
+    val prices: StateFlow<PriceInsights> = purchases.map { Prices.insights(it, LocalDate.now()) }.flowOn(Dispatchers.Default).state(PriceInsights())
+    fun priceHistory(name: String) = purchases.map { Prices.history(it, name) }.flowOn(Dispatchers.Default)
 
     fun item(id: Long) = repo.items.observe(id)
     fun receipt(id: Long) = repo.receipts.observe(id)
@@ -153,7 +158,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun lookupBarcode(code: String) = c.catalog.byCode(code)
     /** Open Food Facts, for a barcode no catalogue has. Sends only the number. */
     suspend fun lookupOnline(code: String) = c.onlineLookup.lookup(code, exact = true)
-    suspend fun searchCatalog(text: String) = c.catalog.all().search(text, 8)
+    /** Tens of thousands of products: searched off the main thread, or typing stutters. */
+    suspend fun searchCatalog(text: String) = withContext(Dispatchers.Default) { c.catalog.all().search(text, 8) }
 
     // ---- expiry stamp scan
     suspend fun readExpiry(uri: Uri): LocalDate? = ReceiptParser.findExpiryDate(c.ocr.plain(uri))
@@ -285,15 +291,21 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun checkDuplicate(j: ScanJob) = viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
-        val date = j.date ?: return@launch
+    private fun checkDuplicate(j: ScanJob) = viewModelScope.launch(Dispatchers.Default) {
+        // Only a warning: if it can't be worked out, the review carries on without it.
+        runCatching { findDuplicate(j) }.getOrNull()?.let { text ->
+            _state.update { if (it.jobId == j.id) it.copy(duplicateOf = text) else it }
+        }
+    }
+
+    private suspend fun findDuplicate(j: ScanJob): String? {
+        val date = j.date ?: return null
         val mine = Duplicates.prices(j.rows)
         fun same(d: LocalDate?, total: Double?, rows: List<String>) = Duplicates.likelySame(date, j.total, mine, d, total, Duplicates.prices(rows))
-        val text = c.repo.receipts.onDate(date).firstOrNull { same(it.date, it.total, it.rawText.lines()) }
+        return c.repo.receipts.onDate(date).firstOrNull { same(it.date, it.total, it.rawText.lines()) }
             ?.let { r -> "${r.store} · ${r.date.long()}" + (r.total?.let { " · ${it.asMoney()}" } ?: "") + ", already saved" }
             ?: c.queue.jobs.value.firstOrNull { o -> o.id != j.id && o.status == ScanJob.Status.READY && same(o.date, o.total, o.rows) }
                 ?.let { "Another scan waiting to be checked has the same lines" }
-        if (text != null) _state.update { if (it.jobId == j.id) it.copy(duplicateOf = text) else it }
     }
 
     /** "Keep both": the user knows best. */

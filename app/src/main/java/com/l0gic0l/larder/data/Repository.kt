@@ -49,10 +49,15 @@ class Repository(
         }
     }
 
-    fun isPdf(uri: Uri): Boolean = context.contentResolver.getType(uri) == "application/pdf" ||
-        runCatching {
+    fun isPdf(uri: Uri): Boolean {
+        val type = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+        if (type == "application/pdf") return true
+        // Trust a provider that says what the file is: opening one from a cloud drive means downloading it.
+        if (type != null && type != "application/octet-stream") return false
+        return runCatching {
             context.contentResolver.openInputStream(uri)!!.use { s -> ByteArray(5).also { s.read(it) }.decodeToString() == "%PDF-" }
         }.getOrDefault(false)
+    }
 
     /** Each page of a PDF (an emailed e-receipt) as a white-backed image at about 200 dpi, for the OCR. */
     private fun renderPdf(uri: Uri, dir: File): List<String> {
