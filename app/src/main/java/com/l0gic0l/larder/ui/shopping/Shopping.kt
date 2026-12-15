@@ -37,12 +37,16 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.l0gic0l.larder.data.ItemEntity
 import com.l0gic0l.larder.data.ShoppingEntity
+import com.l0gic0l.larder.domain.PriceInsights
+import com.l0gic0l.larder.domain.Prices
+import com.l0gic0l.larder.domain.StoreComparison
 import com.l0gic0l.larder.ui.MainViewModel
+import com.l0gic0l.larder.ui.components.unitLabel
 import com.l0gic0l.larder.ui.components.EmptyState
 import com.l0gic0l.larder.ui.components.SectionHeader
 
 @Composable
-fun ShoppingScreen(vm: MainViewModel, list: List<ShoppingEntity>, restock: List<ItemEntity>) {
+fun ShoppingScreen(vm: MainViewModel, list: List<ShoppingEntity>, restock: List<ItemEntity>, prices: PriceInsights = PriceInsights()) {
     var text by rememberSaveable { mutableStateOf("") }
     val open = list.filter { !it.done }
     val done = list.filter { it.done }
@@ -71,7 +75,7 @@ fun ShoppingScreen(vm: MainViewModel, list: List<ShoppingEntity>, restock: List<
             val grouped = open.groupBy { it.category }.toSortedMap(compareBy { it.ordinal })
             grouped.forEach { (cat, l) ->
                 item(key = "h-${cat.name}") { SectionHeader("${cat.emoji} ${cat.label}", l.size) }
-                items(l, key = { it.id }) { s -> ShopRow(vm, s) }
+                items(l, key = { it.id }) { s -> ShopRow(vm, s, prices.cheapestFor(s.name)) }
             }
         }
         if (done.isNotEmpty()) {
@@ -87,7 +91,7 @@ fun ShoppingScreen(vm: MainViewModel, list: List<ShoppingEntity>, restock: List<
 }
 
 @Composable
-private fun ShopRow(vm: MainViewModel, s: ShoppingEntity) {
+private fun ShopRow(vm: MainViewModel, s: ShoppingEntity, cheapest: StoreComparison? = null) {
     ListItem(
         modifier = Modifier.clickable { vm.toggleShopping(s) },
         leadingContent = { Checkbox(s.done, { vm.toggleShopping(s) }) },
@@ -97,6 +101,12 @@ private fun ShopRow(vm: MainViewModel, s: ShoppingEntity) {
                 textDecoration = if (s.done) TextDecoration.LineThrough else null,
                 color = if (s.done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
             )
+        },
+        supportingContent = cheapest?.let { c ->
+            {
+                val same = Prices.key(c.cheapest.name) == Prices.key(s.name)
+                Text("Cheapest lately at ${c.cheapest.store}: ${c.cheapest.unitLabel()}" + if (same) "" else " (${c.cheapest.name})")
+            }
         },
         trailingContent = { IconButton({ vm.deleteShopping(s) }) { Icon(Icons.Filled.Close, "Remove") } },
     )

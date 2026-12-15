@@ -20,6 +20,9 @@ import com.l0gic0l.larder.data.ThemeMode
 import com.l0gic0l.larder.domain.Category
 import com.l0gic0l.larder.domain.ItemStatus
 import com.l0gic0l.larder.domain.Kind
+import com.l0gic0l.larder.domain.PriceInsights
+import com.l0gic0l.larder.domain.Prices
+import com.l0gic0l.larder.domain.Purchase
 import com.l0gic0l.larder.domain.ReceiptParser
 import com.l0gic0l.larder.domain.Storage
 import com.l0gic0l.larder.notify.ExpiryWorker
@@ -43,6 +46,8 @@ import java.io.File
 import java.time.LocalDate
 
 private val AndroidViewModel.c get() = getApplication<LarderApp>().container
+
+private fun ItemEntity.toPurchase() = Purchase(id, name, brand, store, purchaseDate, price, quantity, category)
 
 data class Stats(
     val monthSpend: Double = 0.0,
@@ -76,11 +81,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Items you have used up recently that are not back in stock: shopping suggestions. */
     val restock = combine(repo.items.history(), repo.items.active(), repo.shopping.all()) { hist, act, shop ->
-        val have = act.map { it.name.lowercase() }.toSet()
-        val listed = shop.filter { !it.done }.map { it.name.lowercase() }.toSet()
+        // Compared without sizes or plurals: "Eggs 12ct" is already on the list as "Eggs".
+        val have = act.map { Prices.key(it.name) }.toSet()
+        val listed = shop.filter { !it.done }.map { Prices.key(it.name) }.toSet()
         hist.filter { it.status == ItemStatus.USED && it.statusDate?.isAfter(LocalDate.now().minusDays(30)) == true }
-            .filter { it.name.lowercase() !in have && it.name.lowercase() !in listed }
-            .distinctBy { it.name.lowercase() }.take(12)
+            .filter { Prices.key(it.name) !in have && Prices.key(it.name) !in listed }
+            .distinctBy { Prices.key(it.name) }.take(12)
     }.state(emptyList())
 
     val stats: StateFlow<Stats> = run {
@@ -106,6 +112,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             )
         }.state(Stats())
     }
+
+    /** Every purchase, for price history and store comparisons. */
+    private val purchases: StateFlow<List<Purchase>> = repo.items.all().map { l -> l.map { it.toPurchase() } }.state(emptyList())
+    val prices: StateFlow<PriceInsights> = purchases.map { Prices.insights(it, LocalDate.now()) }.state(PriceInsights())
+    fun priceHistory(name: String) = purchases.map { Prices.history(it, name) }
 
     fun item(id: Long) = repo.items.observe(id)
     fun receipt(id: Long) = repo.receipts.observe(id)

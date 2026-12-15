@@ -6,7 +6,9 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -87,6 +89,18 @@ abstract class ScreensBase {
             ItemEntity(name = "Spinach", category = Category.PRODUCE, storage = Storage.FRIDGE, price = 2.49, store = "Walmart",
                 purchaseDate = today.minusDays(40), status = ItemStatus.WASTED, statusDate = today.minusDays(30)),
         ))
+        // Earlier purchases, for price history and store comparisons.
+        fun past(name: String, store: String, daysAgo: Long, price: Double, cat: Category, qty: Double = 1.0) = ItemEntity(
+            name = name, category = cat, storage = Storage.FRIDGE, price = price, quantity = qty, store = store,
+            purchaseDate = today.minusDays(daysAgo), status = ItemStatus.USED, statusDate = today.minusDays(daysAgo - 7),
+        )
+        repo.items.insertAll(listOf(
+            past("Whole Milk 1 gal", "Walmart", 40, 3.18, Category.DAIRY),
+            past("Whole Milk 1 gal", "Aldi", 24, 2.59, Category.DAIRY),
+            past("Eggs 12ct", "Walmart", 33, 2.62, Category.EGGS),
+            past("Eggs 12ct", "Aldi", 17, 2.12, Category.EGGS),
+            past("Brioche Buns", "Aldi", 31, 2.99, Category.BAKERY),
+        ))
         repo.shopping.insert(ShoppingEntity(name = "Eggs", category = Category.EGGS))
         repo.shopping.insert(ShoppingEntity(name = "Coffee", category = Category.COFFEE_TEA))
         repo.shopping.insert(ShoppingEntity(name = "Dish soap", category = Category.CLEANING, done = true))
@@ -109,7 +123,16 @@ abstract class ScreensBase {
     @Test fun pantry() { show(); shot("1-pantry"); tap("Boneless Chicken Breast"); shot("2-pantry-item") }
     @Test fun things() { show(); tap("Things"); shot("3-things"); tap("18V Cordless Drill"); shot("4-things-item") }
     @Test fun receipts() { show(); tap("Receipts"); shot("5-receipts"); tap("Aldi"); shot("6-receipt-detail") }
-    @Test fun listAndInsights() { show(); tap("List"); shot("7-list"); tap("Insights"); shot("8-insights") }
+    @Test fun listAndInsights() {
+        show(); tap("List"); shot("7-list"); tap("Insights"); shot("8-insights")
+        compose.onNodeWithText("Price changes · last 2 months").performScrollTo(); compose.waitForIdle()
+        shot("8b-insights-prices")
+    }
+    @Test fun priceHistory() {
+        show(); tap("Whole Milk 1 gal")
+        compose.onNodeWithText("Cheapest lately", substring = true).performScrollTo(); compose.waitForIdle()
+        shot("10-price-history")
+    }
     @Test fun settings() { show(); compose.onAllNodesWithContentDescriptionFirst("Settings"); shot("9-settings") }
 
     @Test fun review() {

@@ -183,6 +183,7 @@ private fun Home(
     val shopping by main.shopping.collectAsStateWithLifecycle()
     val restock by main.restock.collectAsStateWithLifecycle()
     val stats by main.stats.collectAsStateWithLifecycle()
+    val prices by main.prices.collectAsStateWithLifecycle()
     val queue by scan.queue.collectAsStateWithLifecycle()
 
     if (!settings.onboarded) Welcome(main, onDone = main::setOnboarded, onSettings = { main.setOnboarded(); onSettings() })
@@ -243,8 +244,8 @@ private fun Home(
                         ThingsList(main, active, sel, snackbar, open, onScan = onScan)
                     }
                     Tab.RECEIPTS -> ReceiptsListDetail(main, receipts, jumpToReceipt, onConsumed = { jumpToReceipt = null }, onScan = onScan)
-                    Tab.LIST -> ShoppingScreen(main, shopping, restock)
-                    Tab.INSIGHTS -> InsightsScreen(stats, hasData = !receipts.isNullOrEmpty())
+                    Tab.LIST -> ShoppingScreen(main, shopping, restock, prices)
+                    Tab.INSIGHTS -> InsightsScreen(stats, hasData = !receipts.isNullOrEmpty(), prices = prices)
                 }
                 }
             }

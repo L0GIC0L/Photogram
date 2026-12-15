@@ -33,10 +33,13 @@ import com.l0gic0l.larder.ui.components.StatTile
 import com.l0gic0l.larder.ui.components.asMoney
 import com.l0gic0l.larder.ui.theme.LocalFreshness
 import java.time.YearMonth
+import com.l0gic0l.larder.domain.PriceInsights
+import com.l0gic0l.larder.ui.components.PriceChangeRow
+import com.l0gic0l.larder.ui.components.StoreComparisonRow
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun InsightsScreen(stats: Stats, hasData: Boolean) {
+fun InsightsScreen(stats: Stats, hasData: Boolean, prices: PriceInsights = PriceInsights()) {
     if (!hasData) {
         EmptyState("📊", "Nothing to chart yet", "Spending by month, category and store appears here after your first few receipts.")
         return
@@ -57,6 +60,12 @@ fun InsightsScreen(stats: Stats, hasData: Boolean) {
         if (stats.byStore.isNotEmpty()) Panel("By store · last 3 months") {
             val max = stats.byStore.maxOf { it.second }.coerceAtLeast(0.01)
             stats.byStore.take(8).forEach { (store, total, visits) -> BarRow("$store ($visits)", total, (total / max).toFloat()) }
+        }
+        if (prices.comparisons.isNotEmpty()) Panel("Cheaper elsewhere · last 6 months") {
+            prices.comparisons.forEach { StoreComparisonRow(it) }
+        }
+        if (prices.changes.isNotEmpty()) Panel("Price changes · last 2 months") {
+            prices.changes.forEach { PriceChangeRow(it) }
         }
         Panel("Food waste · last 90 days") {
             val total = stats.used90 + stats.wasted90

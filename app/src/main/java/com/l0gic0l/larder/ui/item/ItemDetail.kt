@@ -67,6 +67,7 @@ import com.l0gic0l.larder.ui.components.long
 import com.l0gic0l.larder.ui.components.relativeDays
 import com.l0gic0l.larder.ui.theme.LocalFreshness
 import kotlinx.coroutines.launch
+import com.l0gic0l.larder.ui.components.PriceHistoryCard
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
@@ -168,6 +169,11 @@ fun ItemDetailPane(
                         OutlinedButton({ onOpenReceipt(rid) }) { Text("View receipt") }
                     }
                 }
+            }
+            val history by remember(it.name) { vm.priceHistory(it.name) }.collectAsState(initial = emptyList())
+            if (history.size >= 2) {
+                Text("Price history", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                PriceHistoryCard(history)
             }
             Spacer(Modifier.height(120.dp))
         }
