@@ -36,36 +36,66 @@ data class ParsedReceipt(
 object ReceiptParser {
 
     private const val MONEY = """(?:\d{1,3}(?:,\d{3})+|\d{1,5})[.,]\d{2}"""
-    private val priceAtEnd = Regex("""(-?\$?\s?-?$MONEY)\s*(-)?\s*([A-Z*]{0,3})\s*$""")
+    /**
+     * A price at the end of a row, then the tax flags some stores print after it. A flag can be a letter
+     * or two ("N", "FN", "R X", "** *"), or what the camera made of one: Walmart's "O" read as "0", a stray "1".
+     */
+    private val priceAtEnd = Regex("""(-?\$?\s?-?$MONEY)\s*(-)?\s*((?:[A-Z*+]{1,4}|(?<=[\s-])[0-9!|]{1,2})(?:\s(?:[A-Z*+]{1,3}|[0-9!|]))?)?\s*\.?\s*$""")
     /** A unit price: like [MONEY], but Kroger prints "@ .59 /lb". */
     private const val UNIT = """(?:\d{1,3}(?:,\d{3})+|\d{0,5})[.,]\d{2}"""
 
     /** "2 @ 1.89", "2 x 1.89", "QTY 2 @ 1.99 EA", "2 AT 1 FOR 1.74", "2 @ 2 FOR 5.00". */
     private val qtyRow = Regex(
-        """^\s*(?:QTY\s*)?(\d{1,3}(?:\.\d+)?)\s*(?:EA\s*)?(?:@|X|x|\*|AT)\s*(?:(\d{1,2})\s*(?:FOR|/)\s*)?\$?($UNIT)""",
+        """^\s*(?:QTY\s*)?(\d{1,3}(?:\.\d+)?)\s*(?:EA\s*)?(?:@|X|x|\*|AT)\s*(?:(\d{1,2})\s*(?:FOR|/)\s*)?\$?\s?($UNIT)""",
         RegexOption.IGNORE_CASE,
     )
     /** "2.32 lb @ 1 lb / 0.54", "2.11 lb @ 0.59 /lb", "1.234 lb x 0.59 /lb", "0.62 kg @ $2.18/kg". */
     private val weightRow = Regex(
-        """(\d+[.,]\d{1,3})\s*(?:LB|LBS|KG|OZ)\b[^@]*?(?:@|\bx\b|\bX\b)\s*(?:\d+\s*(?:LB|KG)\s*/\s*)?\$?($UNIT)""",
+        """(\d+[.,]\d{1,3})\s*(?:LB|LBS|KG|OZ)\b[^@]*?(?:@|\bx\b|\bX\b)\s*(?:\d+\s*(?:LB|KG)\s*/\s*)?\$?\s?($UNIT)""",
         RegexOption.IGNORE_CASE,
     )
     /** The same, printed on the item's own row after its name: "GROUND BEEF 1.52 lb @ 4.99 /lb", "CHIPS 2 @ 1.89". */
     private val inlineMeasure = Regex(
-        """\s(\d+[.,]\d{1,3}\s*(?:LB|LBS|KG)|\d{1,3})\s*(?:EA\s*)?(?:@|\bx\b|\bX\b|\*)\s*\$?($UNIT)\s*(?:(?:USD\s*)?/\s*(?:LB|KG)|EA)?\s*$""",
+        """\s(\d+[.,]\d{1,3}\s*(?:LB|LBS|KG)|\d{1,3})\s*(?:EA\s*)?(?:@|\bx\b|\bX\b|\*)\s*\$?\s?($UNIT)\s*(?:(?:USD\s*)?/\s*(?:LB|KG)|EA)?\s*$""",
         RegexOption.IGNORE_CASE,
     )
     /** Costco's instant savings name the item they belong to: "/1234567 3.00-". */
     private val couponFor = Regex("""/\s?(\d{4,14})\b""")
     private val leadingCode = Regex("""^\s*(?:[A-Z]\s+)?(\d{4,14}|\d{3}-\d{2}-\d{4})\s+""")
     private val embeddedUpc = Regex("""\s(\d{8,14})\s*[A-Z]{0,2}\s*$""")
-    private val taxFlagBeforePrice = Regex("""\s+(?:T|N|X|FN|NF|TF|FT)\s*$""")
+    private val taxFlagBeforePrice = Regex("""\s+(?:T|N|X|FN|NF|TF|FT)\s*$|\s+(?:FN|NF|TF|FT)\s+\d\s*$""")
+    /** A UPC or Target item number on the row: the row is a product, whatever words its name has. */
+    private val itemCode = Regex("""(?<!\d)\d{8,14}(?!\d)""")
+    /** Target prints the department on the first item's row: "GROCERY 071061088 SB TORTILLA". */
+    private val departmentPrefix = Regex(
+        """^(?:GROCERY|CLOTHING|HOME|MISC|HARDLINES|ELECTRONICS|ENTERTAINMENT|KITCHEN|HEALTH|BEAUTY|COSMETICS|PHARMACY|""" +
+            """BABY|PETS?|SPORTS|TOYS|SHOES|ACCESSORIES|HOUSEHOLD|PAPER|STATIONERY|OFFICE|SEASONAL|APPAREL|""" +
+            """CLEANING SUPPLIES|PERSONAL CARE)(?:\s*-\s*[A-Z]+)*\s+(?=\d{8,14}\s+[A-Z])""",
+    )
+    /**
+     * Target's "Saved $1.21 off $3.49" and "Cartwheel 10% off $2.28" under an item: what the price was before
+     * the savings. The item's own line already shows what was paid, so these are skipped.
+     */
+    private val savedOff = Regex("""(?:$MONEY|\d{1,2}\s*%)\s*OFF\s*\$?\s*$MONEY\s*[A-Z0-9!*]{0,2}\s*$""", RegexOption.IGNORE_CASE)
+    private val totalTax = Regex("""TOTAL\s*TAX|TAX\s*TOTAL""")
+    private val edgeJunk = Regex("""^[^A-Za-z0-9*]+\s+(?=\d{4,14}\s)""")
+    /** Albertsons and Safeway: "WAS 3.49 BB SAVINGS 1.00" under an item already at its sale price. */
+    private val wasSavings = Regex("""^\W*WAS\s+\$?\s?$UNIT\b.*SAVINGS""", RegexOption.IGNORE_CASE)
+    /**
+     * Words on a row that only says how many or how much ("0.13 lb 4.99 / lb", "3 FOR 10.00", Meijer's
+     * "was 3.29 now 2.99"): its price belongs to the name on the row above.
+     */
+    private val measureOnlyWords = setOf("LB", "LBS", "KG", "OZ", "G", "FOR", "EA", "EACH", "AT", "WAS", "NOW", "TO", "X", "QTY")
+    /** Walmart's price with its point missed: "GV OATMEAL 007874237104 F 2 48 N". Only after a UPC and before a flag. */
+    private val spacedCents = Regex("""(\d{8,14}[A-Z]{0,2}\s+(?:[A-Z]\s+)?)(\d{1,3}) (\d{2})(\s+[A-Z0-9]{1,2}\s*)$""")
 
     private val stopWords = listOf(
-        "SUBTOTAL", "SUB TOTAL", "SUB-TOTAL", "TOTAL", "BALANCE", "AMOUNT DUE", "TAX",
+        "SUBTOTAL", "SUB TOTAL", "SUB-TOTAL", "TOTAL", "BALANCE", "AMOUNT DUE", "TAX", "VAT",
     )
     private val squashedStops = listOf("SUBTOTAL", "TOTAL", "BALANCE", "AMOUNTDUE")
     private fun words(vararg w: String) = w.map { Regex("(?<![A-Z])" + Regex.escape(it) + "(?![A-Z])") }
+    /** Words that start there: "STAX" chips are not tax, but "TAXES" (and "TAXI", as the camera reads it) are. */
+    private val stopWordRes = stopWords.map { Regex("(?<![A-Z])" + Regex.escape(it)) }
     private val skipWords = words(
         "CHANGE", "CASH", "VISA", "MASTERCARD", "AMEX", "DISCOVER", "DEBIT", "CREDIT", "TENDER", "PAYMENT",
         "APPROVED", "AUTH", "ACCT", "ACCOUNT", "CARD", "REF#", "REF:", "REF NO", "TRANS", "TERMINAL", "CASHIER", "REGISTER", "STORE #",
@@ -85,11 +115,13 @@ object ReceiptParser {
     )
 
     fun parse(rows: List<String>): ParsedReceipt {
-        val clean = rows.map { it.replace('\t', ' ').replace(Regex("\\s+"), " ").trim() }.filter { it.isNotEmpty() }
+        val clean = rows.map { it.replace('\t', ' ').replace(Regex("\\s+"), " ").trim().replace(spacedCents, "$1$2.$3$4") }
+            .filter { it.isNotEmpty() }
         val merged = mergeSplitRows(clean)
 
-        val chain = Stores.detect(merged)
-        val store = chain?.name ?: fallbackStoreName(merged)
+        val named = Stores.detectNamed(merged)
+        val chain = named?.first
+        val store = named?.second ?: fallbackStoreName(merged)
         val date = merged.firstNotNullOfOrNull { findDate(it) }
         var subtotal: Double? = null
         var tax: Double? = null
@@ -99,6 +131,10 @@ object ReceiptParser {
         var pendingQty: Measure? = null
         var pendingName: String? = null
         var reachedTotals = false
+        // Walmart prints a subtotal when the cashier asks for one, then carries on with more items.
+        var afterSubtotal = false
+        // "** VOIDED ENTRY **" on its own row: the minus line under it cancels an item.
+        var voidNext = false
 
         for (row in merged) {
             val upper = row.uppercase(Locale.US)
@@ -106,16 +142,21 @@ object ReceiptParser {
             val price = priceMatch?.let { parseMoney(it.groupValues[1], negative = it.groupValues[2] == "-") }
 
             if (summaryWords.any { it.containsMatchIn(upper) }) continue
+            if (savedOff.containsMatchIn(row) || wasSavings.containsMatchIn(row)) continue
 
             // Totals section. OCR often breaks these words on wide receipt fonts ("SUBTOT AL",
             // "T O T A L"), so the long ones are also checked with the spaces taken out.
             val squashed = upper.replace(" ", "")
-            val stop = stopWords.firstOrNull { upper.contains(it) } ?: squashedStops.firstOrNull { squashed.contains(it) }
-            if (stop != null && price != null && discountWords.none { it.containsMatchIn(upper) }) {
+            val isSubtotal = (squashed.contains("SUB") && squashed.contains("TOT")) || squashed.contains("ORDERTOTAL")
+            val stop = stopWordRes.any { it.containsMatchIn(upper) } || squashedStops.any { squashed.contains(it) }
+            // "PURE BALANCE 068113100104 F 12.98 X" is dog food.
+            val product = itemCode.containsMatchIn(row) && !isSubtotal
+            if (stop && !product && price != null && discountWords.none { it.containsMatchIn(upper) }) {
                 when {
                     // "ORDER TOTAL" (Publix) is before tax; "GRAND TOTAL" after it.
-                    (squashed.contains("SUB") && squashed.contains("TOT")) || squashed.contains("ORDERTOTAL") -> subtotal = price
-                    upper.contains("TAX") && !squashed.contains("TOTAL") -> tax = (tax ?: 0.0) + price
+                    isSubtotal -> { subtotal = price; afterSubtotal = true; continue }
+                    totalTax.containsMatchIn(upper) -> tax = price
+                    (upper.contains("TAX") || upper.contains("VAT")) && !squashed.contains("TOTAL") -> tax = (tax ?: 0.0) + price
                     squashed.contains("GRANDTOTAL") -> total = price
                     squashed.contains("TOTAL") || squashed.contains("BALANCE") || squashed.contains("AMOUNTDUE") -> {
                         if (total == null) total = price
@@ -125,20 +166,29 @@ object ReceiptParser {
                 continue
             }
             if (reachedTotals) continue
+            // After a subtotal, only more products (with their codes) count; not bag fees or order discounts.
+            if (afterSubtotal && !itemCode.containsMatchIn(row)) continue
+
+            if (price == null && upper.contains("VOID")) { voidNext = true; continue }
+            val voided = voidNext || upper.contains("VOID")
+            if (price != null) voidNext = false
 
             // Savings, coupons and voids take money off an item above.
             if (price != null && (price < 0 || discountWords.any { it.containsMatchIn(upper) })) {
                 val amount = kotlin.math.abs(price)
-                if (upper.contains("VOID")) {
+                if (voided) {
                     val i = lines.indexOfLast { kotlin.math.abs(it.price - it.discount - amount) < 0.005 }
                     if (i >= 0) { lines.removeAt(i); continue }
                 }
                 val target = couponFor.find(row)?.groupValues?.get(1)?.let { c -> lines.indexOfLast { it.code == c } }?.takeIf { it >= 0 }
                     ?: lines.lastIndex
+                // Kroger prints the coupon that made an item free under its 0.00 line: already taken off.
+                if (target >= 0 && price > 0 && lines[target].price == 0.0) continue
                 if (target >= 0) lines[target] = lines[target].let { it.copy(discount = it.discount + amount) }
                 continue
             }
-            if (skipWords.any { it.containsMatchIn(upper) }) continue
+            // Payment and card lines are skipped, but not a product with its UPC ("GIFT CARD 0874586043 50.00").
+            if (skipWords.any { it.containsMatchIn(upper) } && !itemCode.containsMatchIn(row)) continue
 
             // Multiples and weighed items: belong to the line above, or carry the price for a name above them.
             val measure = measureOf(row)
@@ -147,7 +197,11 @@ object ReceiptParser {
                 val last = lines.lastOrNull()
                 when {
                     pendingName != null && rowTotal != null -> {
-                        lines += ParsedLine(raw = "$pendingName $row", name = cleanName(pendingName), price = rowTotal, quantity = measure.quantityFor(rowTotal))
+                        val (name, code) = nameAndCode(pendingName)
+                        lines += ParsedLine(
+                            raw = "$pendingName $row", name = cleanName(name), price = rowTotal,
+                            quantity = measure.quantityFor(rowTotal), code = code,
+                        )
                         pendingName = null
                     }
                     // Printed under its item ("2 x 1.89" under a 3.78 line)...
@@ -160,19 +214,16 @@ object ReceiptParser {
             }
 
             if (price == null || priceMatch == null) {
-                pendingName = row.takeIf { r -> r.count { it.isLetter() } >= 3 }
+                // A "SUBTOTAL" whose amount is on the next row is not an item's name.
+                pendingName = row.takeIf { r -> r.count { it.isLetter() } >= 3 && !stop }
                 continue
             }
+            val heldName = pendingName
             pendingName = null
-            var namePart = row.substring(0, priceMatch.range.first).trim()
-
-            var code: String? = null
-            leadingCode.find(namePart)?.let { code = it.groupValues[1].replace("-", ""); namePart = namePart.substring(it.range.last + 1) }
-            embeddedUpc.find(" $namePart")?.let { m ->
-                code = code ?: m.groupValues[1]
-                namePart = (" $namePart").substring(0, m.range.first).trim()
-            }
-            namePart = cleanName(namePart)
+            val rowName = row.substring(0, priceMatch.range.first).trim()
+            val nameAbove = heldName?.takeIf { onlyMeasure(rowName) }
+            val (rawName, code) = nameAndCode(nameAbove ?: rowName)
+            var namePart = cleanName(rawName)
             var inlineQty: Double? = null
             inlineMeasure.find(namePart)?.let { m ->
                 val q = parseMoney(m.groupValues[1].filter { it.isDigit() || it == '.' || it == ',' })
@@ -186,7 +237,7 @@ object ReceiptParser {
 
             val qty = inlineQty ?: pendingQty?.takeIf { it.fits(price) }?.qty ?: 1.0
             pendingQty = null
-            lines += ParsedLine(raw = row, name = namePart, price = price, quantity = qty, code = code)
+            lines += ParsedLine(raw = nameAbove?.let { "$it $row" } ?: row, name = namePart, price = price, quantity = qty, code = code)
         }
 
         val combined = combineRepeats(lines)
@@ -223,9 +274,25 @@ object ReceiptParser {
         return null
     }
 
+    /** Takes the item number (Aldi, Costco, Target) or UPC (Walmart) out of a name. */
+    private fun nameAndCode(text: String): Pair<String, String?> {
+        // Smudges at the paper's edge read as other alphabets ("ليالي 27664 IQF STRWBRYS") go first.
+        var name = text.replace(edgeJunk, "").trimStart('*', ' ').replace(departmentPrefix, "")
+        var code: String? = null
+        leadingCode.find(name)?.let { code = it.groupValues[1].replace("-", ""); name = name.substring(it.range.last + 1) }
+        embeddedUpc.find(" $name")?.let { m ->
+            code = code ?: m.groupValues[1]
+            name = (" $name").substring(0, m.range.first).trim()
+        }
+        return name to code
+    }
+
+    private fun onlyMeasure(name: String): Boolean =
+        name.uppercase(Locale.US).split(Regex("[^A-Z]+")).filter { it.isNotEmpty() }.all { it in measureOnlyWords }
+
     private fun cleanName(s: String): String =
         s.replace(Regex("<[A-Z]>"), " ").replace(taxFlagBeforePrice, "").replace(Regex("\\s+"), " ")
-            .trim(' ', '-', '*', '.', ':', '#')
+            .trim(' ', '-', '*', '.', ':', '#', '$', '£', '€')
 
     /**
      * Walmart and Costco print one line per unit: two identical lines (same item number, same price)
@@ -247,16 +314,18 @@ object ReceiptParser {
     }
 
     /**
-     * Safety net: a "line" whose price equals the sum of all the others, or the receipt's
-     * subtotal/total, is a totals row the OCR garbled beyond recognition. Drop it.
+     * Safety net: a "line" whose price is the receipt's subtotal or total, or a last line whose price
+     * is the sum of all the others, is a totals row the OCR garbled beyond recognition. Drop it.
+     * A line with a product code is a product: three 1.97 lines can cost the same as the other two.
      */
     private fun dropTotalsReadAsItems(lines: List<ParsedLine>, subtotal: Double?, total: Double?): List<ParsedLine> {
         if (lines.size < 3) return lines
         val sum = lines.sumOf { it.price - it.discount }
-        return lines.filterNot { l ->
+        return lines.filterIndexed { i, l ->
             val rest = sum - (l.price - l.discount)
             val near = { x: Double? -> x != null && kotlin.math.abs(l.price - x) < 0.015 }
-            l.price > 0 && (kotlin.math.abs(l.price - rest) < 0.015 || (near(subtotal) && rest > 0) || near(total))
+            val sumOfRest = i == lines.lastIndex && kotlin.math.abs(l.price - rest) < 0.015
+            !(l.code == null && l.price > 0 && (sumOfRest || (near(subtotal) && rest > 0) || near(total)))
         }
     }
 
@@ -280,7 +349,7 @@ object ReceiptParser {
     }
 
     /** The store's name for a receipt: a known chain, else the first line that reads like a name. */
-    fun detectStore(rows: List<String>): String? = Stores.detect(rows)?.name ?: fallbackStoreName(rows)
+    fun detectStore(rows: List<String>): String? = Stores.detectNamed(rows)?.second ?: fallbackStoreName(rows)
 
     private fun fallbackStoreName(rows: List<String>): String? =
         rows.take(4).firstOrNull { r -> r.count { it.isLetter() } >= 3 && priceAtEnd.find(r) == null }?.let { pretty(it) }
@@ -295,9 +364,10 @@ object ReceiptParser {
         var t = s.replace("$", "").replace(" ", "")
         val minus = t.startsWith("-") || t.endsWith("-")
         t = t.trim('-')
-        // "1,234.56" has a thousands comma; "3,49" is a decimal comma.
-        t = if (t.contains('.') && t.contains(',')) t.replace(",", "") else t.replace(',', '.')
-        val v = t.toDouble()
+        // The last point or comma is the decimal one: "1,234.56", "3,49", "1.234,56".
+        val dot = t.indexOfLast { it == '.' || it == ',' }
+        if (dot >= 0) t = t.substring(0, dot).filter { it.isDigit() } + "." + t.substring(dot + 1)
+        val v = t.toDoubleOrNull() ?: 0.0
         return if (negative || minus) -kotlin.math.abs(v) else v
     }
 

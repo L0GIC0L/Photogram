@@ -25,6 +25,8 @@ data class StoreInfo(
     /** Receipts print near-full product names, so catalogue matches can be trusted more. */
     val readableNames: Boolean = false,
     val returns: ReturnPolicy? = null,
+    /** Other names the chain trades under: the sign (from [signs] or [headSigns]) -> the name to show ("RALPHS" -> "Ralphs"). */
+    val banners: Map<String, String> = emptyMap(),
 ) {
     /** Return window for an item of [category] (and [brand]) bought here; null when there is no deadline to track. */
     fun returnDays(category: Category, brand: String = ""): Int? {
@@ -96,6 +98,12 @@ object Stores {
                 "PICK N SAVE", "CITY MARKET", "GERBES", "JAY C", "FOOD 4 LESS", "FOODS CO", "METRO MARKET", "SMITHS FOOD",
             ),
             brands = krogerBrands, catalog = "catalog_kroger.json",
+            banners = mapOf(
+                "RALPHS" to "Ralphs", "FRED MEYER" to "Fred Meyer", "KING SOOPERS" to "King Soopers", "FRYS FOOD" to "Fry's",
+                "QFC" to "QFC", "DILLONS" to "Dillons", "MARIANOS" to "Mariano's", "PICK N SAVE" to "Pick 'n Save",
+                "CITY MARKET" to "City Market", "GERBES" to "Gerbes", "JAY C" to "Jay C", "FOOD 4 LESS" to "Food 4 Less",
+                "FOODS CO" to "Foods Co", "METRO MARKET" to "Metro Market", "SMITHS FOOD" to "Smith's",
+            ),
         ),
         StoreInfo(
             "wholefoods", "Whole Foods", listOf("WHOLE FOODS", "WHOLE FOODS MARKET", "WHOLEFOODSMARKET.COM", "WFM"),
@@ -119,8 +127,13 @@ object Stores {
             catalog = "catalog_ahold.json",
         ),
         StoreInfo(
-            "ahold", "Stop & Shop", listOf("STOP & SHOP", "STOP AND SHOP", "STOPANDSHOP.COM", "HANNAFORD", "GIANT FOOD", "GIANTFOOD.COM", "THE GIANT COMPANY"),
+            "ahold", "Stop & Shop",
+            listOf("STOP & SHOP", "STOP AND SHOP", "STOPANDSHOP.COM", "HANNAFORD", "HANNAFORD.COM", "GIANT FOOD", "GIANTFOOD.COM", "THE GIANT COMPANY"),
             brands = mapOf("NP" to "Nature's Promise", "TOI" to "Taste of Inspirations"), catalog = "catalog_ahold.json",
+            banners = mapOf(
+                "HANNAFORD" to "Hannaford", "HANNAFORD.COM" to "Hannaford", "GIANT FOOD" to "Giant", "GIANTFOOD.COM" to "Giant",
+                "THE GIANT COMPANY" to "Giant",
+            ),
         ),
         StoreInfo("gianteagle", "Giant Eagle", listOf("GIANT EAGLE", "GIANTEAGLE.COM")),
         StoreInfo(
@@ -144,6 +157,12 @@ object Stores {
             headSigns = listOf("ACME", "JEWEL", "CARRS"),
             brands = mapOf("SIG" to "Signature Select", "OO" to "O Organics", "LUC" to "Lucerne"),
             catalog = "catalog_albertsons.json",
+            banners = mapOf(
+                "ALBERTSONS" to "Albertsons", "VONS" to "Vons", "PAVILIONS" to "Pavilions", "JEWEL-OSCO" to "Jewel-Osco",
+                "JEWEL OSCO" to "Jewel-Osco", "JEWEL" to "Jewel-Osco", "SHAWS" to "Shaw's", "STAR MARKET" to "Star Market",
+                "RANDALLS" to "Randalls", "TOM THUMB" to "Tom Thumb", "ACME MARKETS" to "Acme", "ACME" to "Acme",
+                "UNITED SUPERMARKETS" to "United Supermarkets", "CARRS" to "Carrs",
+            ),
         ),
         StoreInfo(
             "dollargeneral", "Dollar General", listOf("DOLLAR GENERAL", "DOLLARGENERAL.COM"), headSigns = listOf("DG"),
@@ -229,8 +248,9 @@ object Stores {
     private fun normalize(s: String) = s.uppercase(Locale.US).replace("’", "").replace("'", "").replace(Regex("[ \\t]+"), " ")
 
     private fun signRegex(sign: String) = Regex("(?<![A-Z0-9])" + Regex.escape(normalize(sign)) + "(?![A-Z0-9])")
-    private val compiled: List<Pair<StoreInfo, Pair<List<Regex>, List<Regex>>>> by lazy {
-        all.map { it to (it.signs.map(::signRegex) to it.headSigns.map(::signRegex)) }
+    private class Compiled(val store: StoreInfo, val signs: List<Pair<String, Regex>>, val headSigns: List<Pair<String, Regex>>)
+    private val compiled: List<Compiled> by lazy {
+        all.map { s -> Compiled(s, s.signs.map { it to signRegex(it) }, s.headSigns.map { it to signRegex(it) }) }
     }
 
     private val priceAtEnd = Regex("""\d[.,]\d{2}\s*-?\s*[A-Z*]{0,3}\s*$""")
@@ -241,16 +261,19 @@ object Stores {
      * A weak sign ("SPROUTS", "WEIS") only counts at the start of a header row near the top,
      * so "BRUSSELS SPROUTS 2.99" isn't taken for the store.
      */
-    fun detect(rows: List<String>): StoreInfo? {
+    fun detect(rows: List<String>): StoreInfo? = detectNamed(rows)?.first
+
+    /** The chain, and the name to show for it: the banner the receipt names ("Ralphs"), else the chain's own. */
+    fun detectNamed(rows: List<String>): Pair<StoreInfo, String>? {
         val norm = rows.map { normalize(it).trim() }
-        fun firstHit(range: List<String>, withHead: Boolean): StoreInfo? {
+        fun firstHit(range: List<String>, withHead: Boolean): Pair<StoreInfo, String>? {
             for (row in range) {
                 val header = withHead && !priceAtEnd.containsMatchIn(row)
-                compiled.mapNotNull { (store, re) ->
-                    val pos = re.first.mapNotNull { it.find(row)?.range?.first }.minOrNull()
-                        ?: if (header && re.second.any { it.find(row)?.range?.first == 0 }) 0 else null
-                    pos?.let { store to it }
-                }.minByOrNull { it.second }?.let { return it.first }
+                compiled.mapNotNull { c ->
+                    val hit = c.signs.mapNotNull { (sign, re) -> re.find(row)?.let { sign to it.range.first } }.minByOrNull { it.second }
+                        ?: if (header) c.headSigns.firstOrNull { (_, re) -> re.find(row)?.range?.first == 0 }?.let { it.first to 0 } else null
+                    hit?.let { Triple(c.store, it.first, it.second) }
+                }.minByOrNull { it.third }?.let { (store, sign) -> return store to (store.banners[sign] ?: store.name) }
             }
             return null
         }
@@ -261,7 +284,8 @@ object Stores {
     fun find(name: String?): StoreInfo? {
         if (name.isNullOrBlank()) return null
         val n = normalize(name).trim()
-        all.firstOrNull { normalize(it.name) == n || it.key.uppercase(Locale.US) == n }?.let { return it }
-        return compiled.firstOrNull { (_, re) -> re.first.any { it.containsMatchIn(n) } || re.second.any { it.matches(n) } }?.first
+        all.firstOrNull { s -> normalize(s.name) == n || s.key.uppercase(Locale.US) == n || s.banners.values.any { normalize(it) == n } }
+            ?.let { return it }
+        return compiled.firstOrNull { c -> c.signs.any { it.second.containsMatchIn(n) } || c.headSigns.any { it.second.matches(n) } }?.store
     }
 }
