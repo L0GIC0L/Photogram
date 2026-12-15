@@ -69,7 +69,7 @@ fun ShoppingScreen(vm: MainViewModel, list: List<ShoppingEntity>, restock: List<
             }
         }
         if (open.isEmpty() && done.isEmpty()) item {
-            EmptyState("📝", "List is empty", "Add things here, or tap “Add to list” on any item. Buying it on a scanned receipt ticks it off automatically.")
+            EmptyState("📝", "List is empty", "Add things here or from any item. A scanned receipt ticks them off.")
         }
         if (open.isNotEmpty()) {
             val grouped = open.groupBy { it.category }.toSortedMap(compareBy { it.ordinal })

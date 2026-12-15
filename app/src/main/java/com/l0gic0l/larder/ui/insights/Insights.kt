@@ -32,6 +32,7 @@ import com.l0gic0l.larder.ui.components.EmptyState
 import com.l0gic0l.larder.ui.components.StatTile
 import com.l0gic0l.larder.ui.components.asMoney
 import com.l0gic0l.larder.ui.theme.LocalFreshness
+import java.time.LocalDate
 import java.time.YearMonth
 import com.l0gic0l.larder.domain.PriceInsights
 import com.l0gic0l.larder.ui.components.PriceChangeRow
@@ -39,9 +40,9 @@ import com.l0gic0l.larder.ui.components.StoreComparisonRow
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun InsightsScreen(stats: Stats, hasData: Boolean, prices: PriceInsights = PriceInsights()) {
+fun InsightsScreen(stats: Stats, hasData: Boolean, prices: PriceInsights = PriceInsights(), budget: Int = 0) {
     if (!hasData) {
-        EmptyState("📊", "Nothing to chart yet", "Spending by month, category and store appears here after your first few receipts.")
+        EmptyState("📊", "Nothing to chart yet", "Scan a few receipts to see your spending.")
         return
     }
     Column(
@@ -51,6 +52,23 @@ fun InsightsScreen(stats: Stats, hasData: Boolean, prices: PriceInsights = Price
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             StatTile("This month", stats.monthSpend.asMoney(), Modifier.weight(1f), emphasis = true)
             StatTile("Last month", stats.lastMonthSpend.asMoney(), Modifier.weight(1f))
+        }
+        if (budget > 0) {
+            val today = LocalDate.now()
+            val over = stats.monthSpend > budget
+            Panel("Budget · ${today.format(DateTimeFormatter.ofPattern("MMMM"))}") {
+                Text("${stats.monthSpend.asMoney()} of ${budget.toDouble().asMoney()}", style = MaterialTheme.typography.headlineSmall)
+                LinearProgressIndicator(
+                    progress = { (stats.monthSpend / budget).toFloat().coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth().height(10.dp),
+                    color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                )
+                Text(
+                    budgetLeft(stats.monthSpend, budget, today),
+                    color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         Panel("Spending by month") { MonthBars(stats.byMonth) }
         if (stats.byCategory.isNotEmpty()) Panel("By category · last 3 months") {
@@ -69,7 +87,7 @@ fun InsightsScreen(stats: Stats, hasData: Boolean, prices: PriceInsights = Price
         }
         Panel("Food waste · last 90 days") {
             val total = stats.used90 + stats.wasted90
-            if (total == 0) Text("Mark food as used or thrown out (swipe in the Pantry) to see this.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (total == 0) Text("Swipe food in the Pantry to mark it used or thrown out.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             else {
                 val rate = stats.wasted90.toFloat() / total
                 val f = LocalFreshness.current
@@ -85,6 +103,14 @@ fun InsightsScreen(stats: Stats, hasData: Boolean, prices: PriceInsights = Price
         }
         Spacer(Modifier.height(96.dp))
     }
+}
+
+/** "$88.00 left · 16 days to go", or "$12.00 over". */
+internal fun budgetLeft(spent: Double, budget: Int, today: LocalDate): String {
+    val left = budget - spent
+    val days = today.lengthOfMonth() - today.dayOfMonth
+    return if (left < 0) "${(-left).asMoney()} over"
+    else "${left.asMoney()} left · " + if (days == 0) "last day" else "$days day${if (days == 1) "" else "s"} to go"
 }
 
 @Composable

@@ -53,6 +53,7 @@ abstract class ScreensBase {
         val c = app.container
         c.settings.setOnboarded()
         c.settings.setDynamicColor(false)
+        c.settings.setMonthlyBudget(300)
         val repo = c.repo
         if (repo.items.everything().isNotEmpty()) return@runBlocking
         val today = LocalDate.now()
@@ -135,6 +136,7 @@ abstract class ScreensBase {
     }
     @Test fun settings() {
         show(); compose.onAllNodesWithContentDescriptionFirst("Settings"); shot("9-settings")
+        compose.onNodeWithText("Monthly budget").performScrollTo(); compose.waitForIdle(); shot("9a-settings-budget")
         compose.onNodeWithText("Look up unknown barcodes online").performScrollTo(); compose.waitForIdle(); shot("9b-settings-data")
         compose.onNodeWithText("Detailed scan logs").performScrollTo(); compose.waitForIdle(); shot("9c-settings-backups")
     }

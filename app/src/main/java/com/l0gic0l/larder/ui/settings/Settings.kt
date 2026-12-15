@@ -71,6 +71,11 @@ import com.l0gic0l.larder.ai.ModelOption
 import com.l0gic0l.larder.data.AppSettings
 import com.l0gic0l.larder.data.ThemeMode
 import com.l0gic0l.larder.ui.MainViewModel
+import com.l0gic0l.larder.ui.Tab
+import com.l0gic0l.larder.ui.components.asMoney
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.text.input.KeyboardType
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -112,12 +117,14 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
         autoAfterPick = false
     }
     var backingUp by remember { mutableStateOf(false) }
+    var editBudget by remember { mutableStateOf(false) }
+    if (editBudget) BudgetDialog(s.monthlyBudget, onDismiss = { editBudget = false }) { vm.setMonthlyBudget(it); editBudget = false }
     var inFolder by remember { mutableStateOf<List<BackupFolder.Entry>?>(null) }
     if (checking) {
         AlertDialog(
             onDismissRequest = {},
             title = { Text("Checking the backup…") },
-            text = { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(); Spacer(Modifier.width(16.dp)); Text("Unpacking and checking it before anything changes.") } },
+            text = { Row(verticalAlignment = Alignment.CenterVertically) { CircularProgressIndicator(); Spacer(Modifier.width(16.dp)); Text("Checking it before anything changes.") } },
             confirmButton = {},
         )
     }
@@ -148,8 +155,8 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
                 title = { Text("Replace everything with this backup?") },
                 text = {
                     Text(
-                        "Backup made $made with Larder ${info.appVersion}: ${info.receipts} receipts and ${info.items} items. " +
-                            "What Larder holds now (receipts, items and settings) is replaced by it; receipts waiting in the scan queue stay. Larder restarts to finish.",
+                        "Made $made with Larder ${info.appVersion}: ${info.receipts} receipts, ${info.items} items. " +
+                            "It replaces everything in Larder, settings included. Receipts waiting to be scanned stay. Larder restarts to finish.",
                     )
                 },
                 confirmButton = {
@@ -185,13 +192,12 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
         ) {
             Heading("On-device AI")
             Text(
-                "A small language model decodes receipt shorthand the built-in catalogue doesn't know, and answers questions about your stock. " +
-                    "It runs fully offline on this phone. Only the one-time model download uses the internet.",
+                "Decodes receipt shorthand and answers questions about your stock. Runs offline; only the download uses the internet.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             ModelCatalog.options.forEach { opt -> ModelCard(vm, opt, s, dl) }
-            Toggle("Use AI when scanning", "Off = catalogue + rules only (instant, less accurate on odd lines)", s.useAi, vm::setAi)
-            Toggle("Use the GPU (experimental)", "The first load can take several minutes while the GPU code compiles. CPU is the reliable choice.", s.useGpu, vm::setGpu)
+            Toggle("Use AI when scanning", "Off: catalogue and rules only. Faster, less accurate.", s.useAi, vm::setAi)
+            Toggle("Use the GPU (experimental)", "First load can take minutes. CPU is more reliable.", s.useGpu, vm::setGpu)
             Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
                 Column(Modifier.padding(16.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
@@ -215,25 +221,40 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
             var hour by remember(s.reminderHour) { mutableIntStateOf(s.reminderHour) }
             Text("Daily reminder at ${"%d:00 %s".format(if (hour % 12 == 0) 12 else hour % 12, if (hour < 12) "AM" else "PM")}")
             Slider(hour.toFloat(), { hour = it.toInt() }, valueRange = 5f..21f, steps = 15, onValueChangeFinished = { vm.setReminderHour(hour) })
+            Toggle("Return windows", "Remind me 3 days before one closes", s.returnReminders, vm::setReturnReminders)
 
             Heading("Appearance")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ThemeMode.entries.forEach { m -> FilterChip(s.theme == m, { vm.setTheme(m) }, label = { Text(m.label) }) }
             }
             Toggle("Match wallpaper colours", "Material You dynamic colour", s.dynamicColor, vm::setDynamic)
+            Text("Open on")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Tab.entries.forEach { t -> FilterChip(s.startTab == t.name, { vm.setStartTab(t) }, label = { Text(t.label) }) }
+            }
+
+            Heading("Shopping list")
+            Toggle("Add used-up food", "Food you mark used up goes on the list", s.autoList, vm::setAutoList)
+
+            Heading("Budget")
+            ListItem(
+                headlineContent = { Text("Monthly budget") },
+                supportingContent = { Text(if (s.monthlyBudget > 0) "${s.monthlyBudget.toDouble().asMoney()} · tracked in Insights" else "Off") },
+                trailingContent = { OutlinedButton({ editBudget = true }) { Text(if (s.monthlyBudget > 0) "Change" else "Set") } },
+                colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+            )
 
             Heading("Barcodes")
             Toggle(
                 "Look up unknown barcodes online",
-                "Asks Open Food Facts, a free product database, about barcodes the offline catalogues don't know. Only the barcode number is sent.",
+                "Ask Open Food Facts about barcodes Larder doesn't know. Only the number is sent.",
                 s.onlineBarcodes, vm::setOnlineBarcodes,
             )
 
             Heading("Backups")
             Text(
-                "Choose a folder once, such as one Syncthing syncs to your computer. Larder saves a full backup there " +
-                    "(receipts, items, photos, what it has learned and these settings) and keeps the newest ${BackupFolder.KEEP}. " +
-                    "To restore, on this phone or a new one, choose the same folder and pick a backup.",
+                "Pick a folder, such as one Syncthing syncs. Full backups go there, with photos and settings; " +
+                    "the newest ${BackupFolder.KEEP} are kept. To restore on a new phone, pick the same folder.",
                 style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             val hasFolder = s.backupFolder.isNotBlank()
@@ -288,11 +309,11 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
             ListItem(
                 headlineContent = { Text("Detailed scan logs") },
                 supportingContent = {
-                    Text("Each receipt scan writes a step-by-step log (the text read, how each line was matched, AI answers, timings) to a Logs folder inside the backup folder.")
+                    Text("Save a step-by-step log of each scan in a Logs folder in the backup folder")
                 },
                 trailingContent = {
                     Switch(s.scanLogs && hasFolder, { on ->
-                        if (on && !hasFolder) Toast.makeText(ctx, "Choose a backup folder first: the logs go there", Toast.LENGTH_LONG).show()
+                        if (on && !hasFolder) Toast.makeText(ctx, "Choose a backup folder first", Toast.LENGTH_LONG).show()
                         else vm.setScanLogs(on)
                     })
                 },
@@ -302,13 +323,13 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
             Heading("Data")
             ListItem(
                 headlineContent = { Text("Save a backup file elsewhere") },
-                supportingContent = { Text("The same full backup as one file, wherever you choose: Drive, Downloads, a USB stick.") },
+                supportingContent = { Text("One file, wherever you like: Drive, Downloads, a USB stick") },
                 trailingContent = { OutlinedButton({ backupLauncher.launch("Larder backup ${LocalDate.now()}.zip") }) { Text("Save") } },
                 colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
             )
             ListItem(
                 headlineContent = { Text("Restore from a file") },
-                supportingContent = { Text("Replaces what Larder holds now with the backup's receipts, items and settings.") },
+                supportingContent = { Text("Replaces everything in Larder") },
                 trailingContent = {
                     OutlinedButton({ restoreLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream")) }) {
                         Text("Restore")
@@ -318,7 +339,7 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
             )
             ListItem(
                 headlineContent = { Text("Export everything as CSV") },
-                supportingContent = { Text("Opens the share sheet: save to Drive, email, open in Sheets") },
+                supportingContent = { Text("Share a spreadsheet of everything") },
                 trailingContent = {
                     OutlinedButton({
                         scope.launch {
@@ -341,11 +362,11 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
 
             Heading("About")
             Text(
-                "Larder ${com.l0gic0l.larder.BuildConfig.VERSION_NAME} · Text recognition by Google ML Kit (on-device). AI by LiteRT-LM. " +
+                "Larder ${com.l0gic0l.larder.BuildConfig.VERSION_NAME} · Text recognition: Google ML Kit, on this phone. AI: LiteRT-LM. " +
                     "Product catalogues for Aldi, Walmart, Target, Kroger, Costco and ${Stores.all.count { it.catalog != null } - 5} more stores " +
-                    "from Open Food Facts (openfoodfacts.org), available under the Open Database License. " +
-                    "Return windows follow each store's published policy (December 2026); your receipt has the final word. " +
-                    "Shelf-life estimates are typical values, not safety advice: when in doubt, check the package.",
+                    "come from Open Food Facts (openfoodfacts.org) under the Open Database License. " +
+                    "Return windows follow store policies as of December 2026; your receipt has the final word. " +
+                    "Use-by dates are estimates, not safety advice.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(32.dp))
@@ -357,6 +378,30 @@ private val made = DateTimeFormatter.ofPattern("MMM d, yyyy, h:mm a")
 
 /** "Dec 15, 2026, 11:30 AM" */
 private fun whenMade(millis: Long): String = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).format(made)
+
+@Composable
+private fun BudgetDialog(current: Int, onDismiss: () -> Unit, onSave: (Int) -> Unit) {
+    var text by remember { mutableStateOf(if (current > 0) current.toString() else "") }
+    val amount = text.filter { it.isDigit() }.take(7).toIntOrNull() ?: 0
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Monthly budget") },
+        text = {
+            OutlinedTextField(
+                text, { text = it.filter { c -> c.isDigit() }.take(7) },
+                label = { Text("Dollars a month") }, prefix = { Text("$") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            )
+        },
+        confirmButton = { TextButton({ onSave(amount) }, enabled = amount > 0) { Text("Save") } },
+        dismissButton = {
+            Row {
+                if (current > 0) TextButton({ onSave(0) }) { Text("Turn off") }
+                TextButton(onDismiss) { Text("Cancel") }
+            }
+        },
+    )
+}
 
 @Composable
 private fun Heading(text: String) {

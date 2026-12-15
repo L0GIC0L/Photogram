@@ -188,7 +188,7 @@ fun ItemDetailPane(
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
             title = { Text("Delete ${it.name}?") },
-            text = { Text("This removes it entirely. To keep history, mark it used or thrown out instead.") },
+            text = { Text("This deletes it for good. To keep its history, mark it used or thrown out.") },
             confirmButton = { TextButton({ vm.delete(it); confirmDelete = false; onBack() }) { Text("Delete") } },
             dismissButton = { TextButton({ confirmDelete = false }) { Text("Cancel") } },
         )

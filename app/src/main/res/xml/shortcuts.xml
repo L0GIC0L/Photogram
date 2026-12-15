@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="scan"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_scan"
+        android:shortcutShortLabel="@string/shortcut_scan">
+        <intent
+            android:action="com.l0gic0l.larder.action.SCAN"
+            android:targetPackage="com.l0gic0l.larder"
+            android:targetClass="com.l0gic0l.larder.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="list"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_list"
+        android:shortcutShortLabel="@string/shortcut_list">
+        <intent
+            android:action="com.l0gic0l.larder.action.LIST"
+            android:targetPackage="com.l0gic0l.larder"
+            android:targetClass="com.l0gic0l.larder.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="ask"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_ask"
+        android:shortcutShortLabel="@string/shortcut_ask">
+        <intent
+            android:action="com.l0gic0l.larder.action.ASK"
+            android:targetPackage="com.l0gic0l.larder"
+            android:targetClass="com.l0gic0l.larder.MainActivity" />
+    </shortcut>
+</shortcuts>

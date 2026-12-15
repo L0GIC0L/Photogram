@@ -14,6 +14,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
@@ -25,9 +26,11 @@ import androidx.work.Configuration
 import androidx.work.WorkManager
 import com.l0gic0l.larder.data.ItemEntity
 import com.l0gic0l.larder.data.MatchSource
+import com.l0gic0l.larder.data.ReceiptEntity
 import com.l0gic0l.larder.domain.Category
 import com.l0gic0l.larder.domain.ItemStatus
 import com.l0gic0l.larder.domain.Storage
+import com.l0gic0l.larder.ui.insights.budgetLeft
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -62,6 +65,10 @@ class FlowsTest {
         app.container.queue.jobs.value.forEach { app.container.queue.remove(it.id, deleteImages = true) }
         app.container.settings.setOnboarded()
         app.container.settings.setOnlineBarcodes(false)
+        app.container.settings.setMonthlyBudget(0)
+        app.container.settings.setStartTab("PANTRY")
+        app.container.settings.setAutoList(false)
+        app.container.settings.setReturnReminders(true)
     }
 
     @After fun tidy() : Unit = fresh()
@@ -85,12 +92,17 @@ class FlowsTest {
         }
     }
 
+    /** For view-model work that comes back to the main thread between steps: let it run while waiting. */
+    private fun waitWithMain(what: String, condition: () -> Boolean) =
+        waitUntil(what) { shadowOf(Looper.getMainLooper()).idle(); condition() }
+
     private fun waitForText(text: String, timeout: Long = 10_000) =
         waitUntil("\"$text\"", timeout) { compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty() }
 
-    private fun click(text: String) {
+    /** [exact]: only text that is just these words, not a sentence containing them. */
+    private fun click(text: String, exact: Boolean = false) {
         waitForText(text)
-        compose.onAllNodesWithText(text, substring = true).onFirst().performClick()
+        compose.onAllNodesWithText(text, substring = !exact).onFirst().performClick()
         compose.waitForIdle()
     }
 
@@ -216,13 +228,66 @@ class FlowsTest {
         }
     }
 
+    @Test fun opensOnTheTabChosenInSettings() {
+        runBlocking { app.container.settings.setStartTab("LIST") }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            waitForText("List is empty")
+        }
+    }
+
+    @Test fun theShoppingListShortcutOpensTheList() {
+        val shortcut = Intent(app, MainActivity::class.java).setAction(MainActivity.ACTION_LIST)
+        ActivityScenario.launch<MainActivity>(shortcut).use {
+            waitForText("List is empty")
+        }
+    }
+
+    @Test fun usedUpFoodGoesOnTheListAndComesOffIfThatWasAMistake() {
+        runBlocking {
+            app.container.settings.setAutoList(true)
+            withContext(Dispatchers.IO) {
+                app.container.db.items().insert(
+                    ItemEntity(
+                        name = "Greek Yogurt", category = Category.DAIRY, storage = Storage.FRIDGE, purchaseDate = LocalDate.now(),
+                        expiryDate = LocalDate.now().plusDays(20),
+                    ),
+                )
+            }
+        }
+        fun onList() = runBlocking { withContext(Dispatchers.IO) { app.container.db.shopping().findOpen("Greek Yogurt") } } != null
+        ActivityScenario.launch(MainActivity::class.java).use {
+            click("Greek Yogurt")
+            click("Used up")
+            waitWithMain("on the shopping list") { onList() }
+            click("Back in stock")
+            waitWithMain("off the shopping list again") { !onList() }
+            assertEquals(ItemStatus.ACTIVE, items().single().status)
+        }
+    }
+
+    // The budget is set directly: under Robolectric, a dialog holding a text field never goes idle.
+    @Test fun aMonthlyBudgetShowsInSettingsAndInsights() {
+        runBlocking {
+            app.container.settings.setMonthlyBudget(400)
+            withContext(Dispatchers.IO) { app.container.db.receipts().insert(ReceiptEntity(store = "Aldi", date = LocalDate.now(), total = 112.0)) }
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            clickIcon("Settings")
+            waitForText("$400.00 · tracked in Insights")
+            clickIcon("Back")
+            click("Insights")
+            waitForText("$112.00 of $400.00")
+            waitForText(budgetLeft(112.0, 400, LocalDate.now()))
+        }
+    }
+
     @Test fun twoSharedPhotosAskHowToReadThem() {
         val before = app.container.queue.jobs.value.size
         val share = Intent(app, MainActivity::class.java).setAction(Intent.ACTION_SEND_MULTIPLE).setType("image/jpeg")
             .putParcelableArrayListExtra(Intent.EXTRA_STREAM, arrayListOf(photo("a.jpg"), photo("b.jpg")))
         ActivityScenario.launch<MainActivity>(share).use {
             waitForText("2 photos")
-            click("Separate receipts")
+            click("Separate receipts", exact = true) // the button, not the question that uses the same words
             waitUntil("two receipts queued") { app.container.queue.jobs.value.size == before + 2 }
         }
     }

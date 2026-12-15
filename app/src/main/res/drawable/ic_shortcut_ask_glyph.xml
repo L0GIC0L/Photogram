@@ -1,0 +1,9 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- sparkles -->
+    <path android:fillColor="#FFF4E8D0"
+        android:pathData="M52,38 L55.5,50.5 L68,54 L55.5,57.5 L52,70 L48.5,57.5 L36,54 L48.5,50.5 Z" />
+    <path android:fillColor="#FFF4E8D0"
+        android:pathData="M67,36 L68.6,41.4 L74,43 L68.6,44.6 L67,50 L65.4,44.6 L60,43 L65.4,41.4 Z" />
+</vector>

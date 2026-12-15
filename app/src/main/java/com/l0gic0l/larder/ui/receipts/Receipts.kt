@@ -85,7 +85,7 @@ fun ReceiptList(
     onScan: () -> Unit,
 ) {
     if (receipts != null && receipts.isEmpty()) {
-        EmptyState("🧾", "No receipts yet", "Scanned receipts are kept with their photo and full text, so you can always check what you paid.") {
+        EmptyState("🧾", "No receipts yet", "Scanned receipts are kept here with their photos.") {
             AssistChip(onScan, label = { Text("Scan a receipt") })
         }
         return

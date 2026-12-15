@@ -171,7 +171,7 @@ class ScanQueue(
             if (parsed.lines.isEmpty()) {
                 log?.add("No priced lines found, so there is nothing to match")
                 patch(id, persist = true) {
-                    it.copy(status = ScanJob.Status.READY, step = "", error = "No priced lines found. Try a flatter, brighter photo, or add items by hand.")
+                    it.copy(status = ScanJob.Status.READY, step = "", error = "No prices found. Try a flatter, brighter photo, or add items by hand.")
                 }
                 return true
             }

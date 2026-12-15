@@ -138,6 +138,7 @@ interface ShoppingDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insert(s: ShoppingEntity): Long
     @Upsert suspend fun upsert(s: ShoppingEntity)
     @Delete suspend fun delete(s: ShoppingEntity)
+    @Query("DELETE FROM shopping WHERE id = :id") suspend fun deleteById(id: Long)
     @Query("DELETE FROM shopping WHERE done = 1") suspend fun clearDone()
 }
 

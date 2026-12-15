@@ -131,9 +131,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun receiptItems(id: Long) = repo.items.forReceipt(id)
 
     // ---- item actions
-    fun setStatus(item: ItemEntity, status: ItemStatus, addToList: Boolean = false) =
-        viewModelScope.launch { repo.setStatus(item, status, addToList) }
-    fun restore(item: ItemEntity) = viewModelScope.launch { repo.items.upsert(item) }
+    /** Shopping list rows added because food was used up, by item: undo takes them off again. */
+    private val autoListed = mutableMapOf<Long, Long>()
+
+    fun setStatus(item: ItemEntity, status: ItemStatus, addToList: Boolean = false) = viewModelScope.launch {
+        val auto = !addToList && status == ItemStatus.USED && item.category.isFood && c.settings.current().autoList
+        val added = repo.setStatus(item, status, addToList || auto)
+        if (auto && added != null) autoListed[item.id] = added
+        if (status == ItemStatus.ACTIVE) autoListed.remove(item.id)?.let { repo.shopping.deleteById(it) }
+    }
+    fun restore(item: ItemEntity) = viewModelScope.launch {
+        repo.items.upsert(item)
+        autoListed.remove(item.id)?.let { repo.shopping.deleteById(it) }
+    }
     fun move(item: ItemEntity, storage: Storage) = viewModelScope.launch { repo.move(item, storage) }
     fun opened(item: ItemEntity) = viewModelScope.launch { repo.markOpened(item) }
     fun save(item: ItemEntity) = viewModelScope.launch { repo.updateItem(item) }
@@ -178,6 +188,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setReminderHour(v: Int) = viewModelScope.launch { c.settings.setReminderHour(v); ExpiryWorker.schedule(getApplication(), v) }
     fun setTheme(v: ThemeMode) = viewModelScope.launch { c.settings.setTheme(v) }
     fun setDynamic(v: Boolean) = viewModelScope.launch { c.settings.setDynamicColor(v) }
+    fun setMonthlyBudget(v: Int) = viewModelScope.launch { c.settings.setMonthlyBudget(v) }
+    fun setStartTab(v: Tab) = viewModelScope.launch { c.settings.setStartTab(v.name) }
+    fun setAutoList(v: Boolean) = viewModelScope.launch { c.settings.setAutoList(v) }
+    fun setReturnReminders(v: Boolean) = viewModelScope.launch { c.settings.setReturnReminders(v) }
     fun setOnboarded() = viewModelScope.launch { c.settings.setOnboarded() }
     fun setOnlineBarcodes(v: Boolean) = viewModelScope.launch { c.settings.setOnlineBarcodes(v) }
     fun clearAliases() = viewModelScope.launch { repo.aliases.clear() }
@@ -258,7 +272,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = ScanState(busy = true, step = "Saving scan")
         watch = viewModelScope.launch {
             val id = c.queue.enqueue(uris)
-            if (id == null) _state.value = ScanState(error = "Couldn't open that. Photos and PDF receipts work; a PDF with a password doesn't.", failed = true)
+            if (id == null) _state.value = ScanState(error = "Couldn't open that. Use a photo or a PDF without a password.", failed = true)
             else open(id)
         }
     }

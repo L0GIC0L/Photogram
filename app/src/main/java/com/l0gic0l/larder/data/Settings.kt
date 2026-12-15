@@ -39,6 +39,14 @@ data class AppSettings(
     val lastBackupError: String = "",
     /** Write a step-by-step log of each receipt scan to the backup folder. */
     val scanLogs: Boolean = false,
+    /** Spending budget for a month, in whole dollars; 0 is no budget. */
+    val monthlyBudget: Int = 0,
+    /** The tab Larder opens on (a [com.l0gic0l.larder.ui.Tab] name). */
+    val startTab: String = "PANTRY",
+    /** Put food on the shopping list when it's marked used up. */
+    val autoList: Boolean = false,
+    /** Remind when a return window is about to close. */
+    val returnReminders: Boolean = true,
 )
 
 /**
@@ -54,6 +62,10 @@ data class BackupPrefs(
     val useAi: Boolean = true,
     val useGpu: Boolean = false,
     val onlineBarcodes: Boolean = false,
+    val monthlyBudget: Int = 0,
+    val startTab: String = "PANTRY",
+    val autoList: Boolean = false,
+    val returnReminders: Boolean = true,
 )
 
 class SettingsStore(private val context: Context) {
@@ -76,6 +88,10 @@ class SettingsStore(private val context: Context) {
         val lastSize = longPreferencesKey("last_backup_size")
         val lastError = stringPreferencesKey("last_backup_error")
         val scanLogs = booleanPreferencesKey("scan_logs")
+        val budget = intPreferencesKey("monthly_budget")
+        val startTab = stringPreferencesKey("start_tab")
+        val autoList = booleanPreferencesKey("auto_list")
+        val returns = booleanPreferencesKey("return_reminders")
     }
 
     val flow: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -98,6 +114,10 @@ class SettingsStore(private val context: Context) {
             lastBackupSize = p[K.lastSize] ?: 0,
             lastBackupError = p[K.lastError] ?: "",
             scanLogs = p[K.scanLogs] ?: false,
+            monthlyBudget = p[K.budget] ?: 0,
+            startTab = p[K.startTab] ?: "PANTRY",
+            autoList = p[K.autoList] ?: false,
+            returnReminders = p[K.returns] ?: true,
         )
     }
 
@@ -116,18 +136,26 @@ class SettingsStore(private val context: Context) {
     suspend fun setBackupFolder(uri: String) = context.dataStore.edit { it[K.folder] = uri; it[K.lastError] = "" }
     suspend fun setAutoBackup(v: Boolean) = context.dataStore.edit { it[K.auto] = v }
     suspend fun setScanLogs(v: Boolean) = context.dataStore.edit { it[K.scanLogs] = v }
+    suspend fun setMonthlyBudget(v: Int) = context.dataStore.edit { it[K.budget] = v.coerceAtLeast(0) }
+    suspend fun setStartTab(v: String) = context.dataStore.edit { it[K.startTab] = v }
+    suspend fun setAutoList(v: Boolean) = context.dataStore.edit { it[K.autoList] = v }
+    suspend fun setReturnReminders(v: Boolean) = context.dataStore.edit { it[K.returns] = v }
     suspend fun setBackupDone(at: Long, name: String, size: Long) = context.dataStore.edit {
         it[K.lastAt] = at; it[K.lastName] = name; it[K.lastSize] = size; it[K.lastError] = ""
     }
     suspend fun setBackupFailed(why: String) = context.dataStore.edit { it[K.lastError] = why }
 
     suspend fun prefs(): BackupPrefs = current().let {
-        BackupPrefs(it.remindDays, it.reminderHour, it.theme.name, it.dynamicColor, it.useAi, it.useGpu, it.onlineBarcodes)
+        BackupPrefs(
+            it.remindDays, it.reminderHour, it.theme.name, it.dynamicColor, it.useAi, it.useGpu, it.onlineBarcodes,
+            it.monthlyBudget, it.startTab, it.autoList, it.returnReminders,
+        )
     }
 
     suspend fun restorePrefs(p: BackupPrefs) = context.dataStore.edit {
         it[K.remind] = p.remindDays; it[K.hour] = p.reminderHour; it[K.dyn] = p.dynamicColor
         it[K.theme] = runCatching { ThemeMode.valueOf(p.theme) }.getOrDefault(ThemeMode.SYSTEM).name
         it[K.ai] = p.useAi; it[K.gpu] = p.useGpu; it[K.online] = p.onlineBarcodes
+        it[K.budget] = p.monthlyBudget; it[K.startTab] = p.startTab; it[K.autoList] = p.autoList; it[K.returns] = p.returnReminders
     }
 }

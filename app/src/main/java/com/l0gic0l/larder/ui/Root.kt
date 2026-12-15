@@ -83,6 +83,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.l0gic0l.larder.MainActivity
 import com.l0gic0l.larder.RequestNotificationPermissionOnce
 import com.l0gic0l.larder.data.AppSettings
 import com.l0gic0l.larder.data.ItemEntity
@@ -124,6 +125,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
 fun LarderRoot(
     main: MainViewModel, scan: ScanViewModel, settings: AppSettings, shared: MutableState<List<Uri>>,
     openQueue: MutableState<Boolean> = remember { mutableStateOf(false) },
+    shortcut: MutableState<String?> = remember { mutableStateOf(null) },
 ) {
     val nav = rememberNavController()
     val showReview = {
@@ -157,7 +159,7 @@ fun LarderRoot(
         AlertDialog(
             onDismissRequest = { askHowMany = null },
             title = { Text("${uris.size} photos") },
-            text = { Text("Are these separate receipts, or one long receipt photographed in parts (top to bottom)?") },
+            text = { Text("Separate receipts, or one long receipt in parts?") },
             confirmButton = { TextButton({ askHowMany = null; scan.importSeparately(uris); showReview() }) { Text("Separate receipts") } },
             dismissButton = { TextButton({ askHowMany = null; scan.process(uris); showReview() }) { Text("One long receipt") } },
         )
@@ -170,13 +172,24 @@ fun LarderRoot(
         }
     }
 
+    val openChat: (String?) -> Unit = { prompt -> nav.navigate("chat?q=" + URLEncoder.encode(prompt ?: "", "UTF-8")) }
+    // Home-screen shortcuts. The shopping list one is handled by Home, which owns the tabs.
+    LaunchedEffect(shortcut.value) {
+        when (shortcut.value) {
+            MainActivity.ACTION_SCAN -> { shortcut.value = null; scanLauncher() }
+            MainActivity.ACTION_ASK -> { shortcut.value = null; openChat(null) }
+            MainActivity.ACTION_LIST -> nav.popBackStack("home", inclusive = false)
+        }
+    }
+
     NavHost(nav, startDestination = "home") {
         composable("home") {
             Home(
                 main = main, settings = settings, scan = scan,
                 onScan = scanLauncher, onImport = pickFiles, onOpenJob = openJob,
                 onSettings = { nav.navigate("settings") },
-                onChat = { prompt -> nav.navigate("chat?q=" + URLEncoder.encode(prompt ?: "", "UTF-8")) },
+                onChat = openChat,
+                shortcut = shortcut,
             )
         }
         composable("review") {
@@ -200,8 +213,9 @@ private fun Home(
     onOpenJob: (String) -> Unit,
     onSettings: () -> Unit,
     onChat: (String?) -> Unit,
+    shortcut: MutableState<String?>,
 ) {
-    var tab by rememberSaveable { mutableStateOf(Tab.PANTRY) }
+    var tab by rememberSaveable { mutableStateOf(Tab.entries.firstOrNull { it.name == settings.startTab } ?: Tab.PANTRY) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var editorSeed by remember { mutableStateOf<EditFields?>(null) }
@@ -218,6 +232,9 @@ private fun Home(
 
     if (!settings.onboarded) Welcome(main, onDone = main::setOnboarded, onSettings = { main.setOnboarded(); onSettings() })
     else RequestNotificationPermissionOnce()
+    LaunchedEffect(shortcut.value) {
+        if (shortcut.value == MainActivity.ACTION_LIST) { shortcut.value = null; searching = false; tab = Tab.LIST }
+    }
 
     NavigationSuiteScaffold(
         navigationSuiteItems = {
@@ -275,7 +292,7 @@ private fun Home(
                     }
                     Tab.RECEIPTS -> ReceiptsListDetail(main, receipts, jumpToReceipt, onConsumed = { jumpToReceipt = null }, onScan = onScan)
                     Tab.LIST -> ShoppingScreen(main, shopping, restock, prices)
-                    Tab.INSIGHTS -> InsightsScreen(stats, hasData = !receipts.isNullOrEmpty(), prices = prices)
+                    Tab.INSIGHTS -> InsightsScreen(stats, hasData = !receipts.isNullOrEmpty(), prices = prices, budget = settings.monthlyBudget)
                 }
                 }
             }
@@ -412,7 +429,7 @@ private fun SearchResults(main: MainViewModel, onOpen: (Long) -> Unit) {
     val q by main.query.collectAsStateWithLifecycle()
     val results = found.orEmpty()
     if (q.isNotBlank() && found?.isEmpty() == true) {
-        com.l0gic0l.larder.ui.components.EmptyState("🔍", "Nothing matches “$q”", "Searches names, brands, stores, notes, locations and the original receipt text.")
+        com.l0gic0l.larder.ui.components.EmptyState("🔍", "Nothing matches “$q”", "Searches names, brands, stores, places, notes and receipt text.")
         return
     }
     LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
@@ -464,7 +481,7 @@ private fun AddSheet(main: MainViewModel, onDismiss: () -> Unit, onScanReceipt: 
             title = { Text("Look it up online?") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Barcode $code isn't in Larder's offline catalogues. Open Food Facts, a free product database, may know it. Only the barcode number is sent.")
+                    Text("Barcode $code isn't in Larder's catalogues. Open Food Facts may know it; only the number is sent.")
                     Row(Modifier.fillMaxWidth().clickable { always = !always }, verticalAlignment = Alignment.CenterVertically) {
                         Checkbox(always, { always = it })
                         Text("Always look up unknown barcodes")
@@ -490,7 +507,7 @@ private fun AddSheet(main: MainViewModel, onDismiss: () -> Unit, onScanReceipt: 
                 modifier = Modifier.clickable(onClick = onImport),
                 leadingContent = { Icon(Icons.Filled.FileOpen, null) },
                 headlineContent = { Text("Import photos or a PDF") },
-                supportingContent = { Text("Receipt photos you already took, or an emailed e-receipt") },
+                supportingContent = { Text("Saved receipt photos or an e-receipt") },
             )
             ListItem(
                 modifier = Modifier.clickable {
@@ -516,7 +533,7 @@ private fun AddSheet(main: MainViewModel, onDismiss: () -> Unit, onScanReceipt: 
                 },
                 leadingContent = { Icon(Icons.Filled.Edit, null) },
                 headlineContent = { Text("Type it in") },
-                supportingContent = { Text("For things bought without a receipt, gifts, or things you already had") },
+                supportingContent = { Text("Gifts, or anything without a receipt") },
             )
             OutlinedTextField(
                 text, { text = it }, Modifier.fillMaxWidth().padding(horizontal = 16.dp),
@@ -543,10 +560,10 @@ private fun Welcome(main: MainViewModel, onDone: () -> Unit, onSettings: () -> U
         title = { Text("Welcome to Larder") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("• Scan any receipt. Text is read on this phone; nothing is uploaded.")
-                Text("• Food goes to your Pantry with estimated use-by dates. Everything else goes to Things, with return windows.")
-                Text("• Swipe right when you use something, left when you bin it.")
-                Text("• For the best results with abbreviations, download the on-device AI model (2.6 GB, once, on Wi-Fi).")
+                Text("• Scan receipts. They're read on this phone; nothing is uploaded.")
+                Text("• Food goes to Pantry with use-by dates. Everything else goes to Things.")
+                Text("• Swipe right when it's used up, left when it's binned.")
+                Text("• For receipt shorthand, get the AI model (2.6 GB, once, on Wi-Fi).")
             }
         },
         confirmButton = { TextButton(onSettings) { Text("Get the AI model") } },

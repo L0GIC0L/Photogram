@@ -18,9 +18,12 @@ import androidx.work.WorkerParameters
 import com.l0gic0l.larder.LarderApp
 import com.l0gic0l.larder.MainActivity
 import com.l0gic0l.larder.R
+import com.l0gic0l.larder.data.AppSettings
+import com.l0gic0l.larder.data.ItemEntity
 import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.concurrent.TimeUnit
 
 /** Once a day: "3 things to use soon" + any return windows about to close. */
@@ -31,25 +34,30 @@ class ExpiryWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx
         val today = LocalDate.now()
         val expiring = app.container.repo.items.expiringBy(today.plusDays(s.remindDays.toLong()))
         val returns = app.container.repo.items.returnsClosing(today, today.plusDays(3))
-        if (expiring.isNotEmpty()) {
-            val expired = expiring.count { it.expiryDate!!.isBefore(today) }
-            val title = when {
-                expired > 0 && expired == expiring.size -> "$expired item${if (expired > 1) "s have" else " has"} gone past its date"
-                else -> "Use soon: ${expiring.size} item${if (expiring.size > 1) "s" else ""}"
-            }
-            val body = expiring.take(6).joinToString(", ") { it.name } + if (expiring.size > 6) "…" else ""
-            Notifications.show(applicationContext, 1, title, body)
-        }
-        if (returns.isNotEmpty()) {
-            Notifications.show(
-                applicationContext, 2, "Return window closing",
-                returns.joinToString(", ") { "${it.name} (by ${it.returnBy})" },
-            )
-        }
+        notices(today, s, expiring, returns).forEach { Notifications.show(applicationContext, it.id, it.title, it.text) }
         return Result.success()
     }
 
+    data class Notice(val id: Int, val title: String, val text: String)
+
     companion object {
+        private val day = DateTimeFormatter.ofPattern("MMM d")
+
+        /** The day's reminders: food to use soon, and (unless switched off) return windows about to close. */
+        fun notices(today: LocalDate, s: AppSettings, expiring: List<ItemEntity>, returns: List<ItemEntity>): List<Notice> = buildList {
+            if (expiring.isNotEmpty()) {
+                val expired = expiring.count { it.expiryDate?.isBefore(today) == true }
+                val title = when {
+                    expired > 0 && expired == expiring.size -> if (expired == 1) "1 item is out of date" else "$expired items are out of date"
+                    else -> "Use soon: ${expiring.size} item${if (expiring.size > 1) "s" else ""}"
+                }
+                add(Notice(1, title, expiring.take(6).joinToString(", ") { it.name } + if (expiring.size > 6) "…" else ""))
+            }
+            if (s.returnReminders && returns.isNotEmpty()) {
+                add(Notice(2, "Return window closing", returns.joinToString(", ") { "${it.name} (by ${it.returnBy?.format(day)})" }))
+            }
+        }
+
         fun schedule(context: Context, hour: Int) {
             val now = LocalDateTime.now()
             var next = now.toLocalDate().atTime(hour, 0)
@@ -70,10 +78,10 @@ object Notifications {
 
     fun createChannel(context: Context) {
         val ch = NotificationChannel(CHANNEL, "Expiry reminders", NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = "Daily reminder of food to use soon and closing return windows"
+            description = "Food to use soon and return deadlines"
         }
         val backup = NotificationChannel(BACKUP_CHANNEL, "Backups", NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = "When a weekly backup to your backup folder doesn't work"
+            description = "When a weekly backup fails"
         }
         context.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(ch, backup))
     }

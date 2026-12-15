@@ -36,6 +36,10 @@ import com.l0gic0l.larder.ui.theme.LarderTheme
 class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_OPEN_QUEUE = "open_queue"
+        /** Home-screen shortcuts (res/xml/shortcuts.xml). */
+        const val ACTION_SCAN = "com.l0gic0l.larder.action.SCAN"
+        const val ACTION_LIST = "com.l0gic0l.larder.action.LIST"
+        const val ACTION_ASK = "com.l0gic0l.larder.action.ASK"
     }
 
     private val main: MainViewModel by viewModels()
@@ -50,6 +54,9 @@ class MainActivity : ComponentActivity() {
     /** Opened from the "receipts ready" notification. */
     private val openQueue = mutableStateOf(false)
 
+    /** Opened from a home-screen shortcut: one of the ACTION_ constants, until it's been acted on. */
+    private val shortcut = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
@@ -61,7 +68,7 @@ class MainActivity : ComponentActivity() {
             val settings by main.settings.collectAsStateWithLifecycle()
             val s = settings ?: return@setContent
             LarderTheme(mode = s.theme, dynamic = s.dynamicColor) {
-                LarderRoot(main = main, scan = scan, settings = s, shared = shared, openQueue = openQueue)
+                LarderRoot(main = main, scan = scan, settings = s, shared = shared, openQueue = openQueue, shortcut = shortcut)
                 crashReport.value?.let { report ->
                     CrashDialog(report) { CrashLog.clear(this); crashReport.value = null }
                 }
@@ -79,6 +86,11 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(EXTRA_OPEN_QUEUE)
             openQueue.value = true
             com.l0gic0l.larder.data.ScanWorker.clearReadyNotice(this)
+        }
+        if (intent?.action in setOf(ACTION_SCAN, ACTION_LIST, ACTION_ASK)) {
+            shortcut.value = intent?.action
+            intent?.action = null
+            return
         }
         val uris = when (intent?.action) {
             Intent.ACTION_SEND -> listOfNotNull(IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java))

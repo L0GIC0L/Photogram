@@ -68,7 +68,7 @@ class BackupFolder(
         try {
             val dir = folder() ?: throw IllegalStateException(
                 if (settings.current().backupFolder.isBlank()) "Choose a backup folder first."
-                else "Larder can no longer write to the backup folder. Choose it again in Settings.",
+                else "Can't write to the backup folder. Choose it again in Settings.",
             )
             val name = "Larder-backup-${clock().format(STAMP)}.zip"
             dir.findFile(name)?.delete() // a second backup in the same minute replaces the first

@@ -200,7 +200,7 @@ fun ReviewScreen(vm: ScanViewModel, onClose: () -> Unit, onSaved: () -> Unit, on
     if (confirmDiscard) AlertDialog(
         onDismissRequest = { confirmDiscard = false },
         title = { Text("Discard this scan?") },
-        text = { Text("The photo and anything read from it will be deleted. Nothing is added to your pantry.") },
+        text = { Text("The photo and its text are deleted. Nothing is added.") },
         confirmButton = { TextButton({ confirmDiscard = false; vm.discard(); onClose() }) { Text("Discard") } },
         dismissButton = { TextButton({ confirmDiscard = false }) { Text("Keep") } },
     )
@@ -268,8 +268,8 @@ private fun Header(s: ScanState, vm: ScanViewModel, onPickDate: () -> Unit, onZo
                 Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Warning, null); Spacer(Modifier.width(12.dp))
                     Text(
-                        "Lines add up to ${sum.asMoney()}, but the receipt says ${total.asMoney()}${s.tax?.let { " incl. ${it.asMoney()} tax" } ?: ""}. " +
-                            "A line may have been missed or misread; check against the photo.",
+                        "Lines add up to ${sum.asMoney()}; the receipt says ${total.asMoney()}${s.tax?.let { " with ${it.asMoney()} tax" } ?: ""}. " +
+                            "Check the photo for a missed line.",
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }

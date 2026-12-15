@@ -146,9 +146,10 @@ class Repository(
         return ChronoUnit.DAYS.between(purchase, expiry).toInt().takeIf { it in 1..1095 }
     }
 
-    suspend fun setStatus(item: ItemEntity, status: ItemStatus, addToList: Boolean = false) {
+    /** Returns the shopping list row it added, when it added one. */
+    suspend fun setStatus(item: ItemEntity, status: ItemStatus, addToList: Boolean = false): Long? {
         items.upsert(item.copy(status = status, statusDate = if (status == ItemStatus.ACTIVE) null else LocalDate.now()))
-        if (addToList) addToShopping(item.name, item.category)
+        return if (addToList) addToShopping(item.name, item.category) else null
     }
 
     /**
@@ -202,9 +203,9 @@ class Repository(
         items.upsert(item.copy(openedDate = today, expiryDate = newExpiry))
     }
 
-    suspend fun addToShopping(name: String, category: Category = Category.OTHER) {
-        if (shopping.findOpen(name) == null) shopping.insert(ShoppingEntity(name = name, category = category))
-    }
+    /** Returns the new row, or null when the name is already on the list. */
+    suspend fun addToShopping(name: String, category: Category = Category.OTHER): Long? =
+        if (shopping.findOpen(name) == null) shopping.insert(ShoppingEntity(name = name, category = category)) else null
 
     suspend fun addManual(item: ItemEntity): Long = items.insert(item)
 

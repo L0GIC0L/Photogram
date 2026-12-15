@@ -90,7 +90,7 @@ fun PantryList(
     val noDate = shown.filter { it.expiryDate == null }
 
     if (items != null && food.isEmpty()) {
-        EmptyState("🥫", "Your pantry is empty", "Scan a grocery receipt and everything you bought lands here, sorted by what to eat first.") {
+        EmptyState("🥫", "Your pantry is empty", "Scan a grocery receipt to fill it.") {
             AssistChip(onScan, label = { Text("Scan a receipt") })
         }
         return
@@ -153,7 +153,7 @@ fun ThingsList(
     val today = LocalDate.now()
     val things = items.orEmpty().filter { it.kind == Kind.CONSUMABLE || it.kind == Kind.DURABLE }
     if (items != null && things.isEmpty()) {
-        EmptyState("🧰", "Nothing here yet", "Everything that isn't food goes here: cleaning supplies, tools, electronics, clothes, with return windows and warranties.") {
+        EmptyState("🧰", "Nothing here yet", "Things that aren't food go here, with return windows and warranties.") {
             AssistChip(onScan, label = { Text("Scan a receipt") })
         }
         return

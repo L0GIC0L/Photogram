@@ -77,7 +77,7 @@ fun ChatScreen(vm: ChatViewModel, initialPrompt: String?, onBack: () -> Unit, on
             if (llm is LlmState.Loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             Box(Modifier.weight(1f)) {
                 when {
-                    ready == false -> EmptyState("🧠", "No AI model yet", "Download a model in Settings. It runs entirely on this phone; nothing is sent anywhere.") {
+                    ready == false -> EmptyState("🧠", "No AI model yet", "Download it in Settings. It runs on this phone.") {
                         Button(onOpenSettings) { Text("Open settings") }
                     }
                     messages.isEmpty() -> Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center) {
