@@ -133,7 +133,10 @@ abstract class ScreensBase {
         compose.onNodeWithText("Cheapest lately", substring = true).performScrollTo(); compose.waitForIdle()
         shot("10-price-history")
     }
-    @Test fun settings() { show(); compose.onAllNodesWithContentDescriptionFirst("Settings"); shot("9-settings") }
+    @Test fun settings() {
+        show(); compose.onAllNodesWithContentDescriptionFirst("Settings"); shot("9-settings")
+        compose.onNodeWithText("Look up unknown barcodes online").performScrollTo(); compose.waitForIdle(); shot("9b-settings-data")
+    }
 
     @Test fun review() {
         val scan = ScanViewModel(app)

@@ -7,6 +7,7 @@ import com.l0gic0l.larder.data.Backup
 import com.l0gic0l.larder.data.Catalog
 import com.l0gic0l.larder.data.Enricher
 import com.l0gic0l.larder.data.LarderDatabase
+import com.l0gic0l.larder.data.OnlineLookup
 import com.l0gic0l.larder.data.Repository
 import com.l0gic0l.larder.data.SettingsStore
 import com.l0gic0l.larder.notify.ExpiryWorker
@@ -28,7 +29,8 @@ class AppContainer(app: Application) {
     val catalog = Catalog(app, scope)
     val models = ModelManager(app, settings)
     val llm = LlmService(app, settings, models)
-    val enricher = Enricher(catalog, db.aliases(), llm)
+    val onlineLookup = OnlineLookup(app)
+    val enricher = Enricher(catalog, db.aliases(), llm) { if (settings.current().onlineBarcodes) onlineLookup else null }
     val ocr = Ocr(app)
     val queue = ScanQueue(app, repo, ocr, enricher, llm)
     val backup = Backup(app, db)

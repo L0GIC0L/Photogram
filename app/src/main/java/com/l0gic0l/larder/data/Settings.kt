@@ -26,6 +26,8 @@ data class AppSettings(
     val downloadId: Long = -1,
     val downloadModelId: String = "",
     val onboarded: Boolean = false,
+    /** Ask Open Food Facts about barcodes the bundled catalogues don't know. Off until the user allows it. */
+    val onlineBarcodes: Boolean = false,
 )
 
 class SettingsStore(private val context: Context) {
@@ -40,6 +42,7 @@ class SettingsStore(private val context: Context) {
         val dl = longPreferencesKey("download_id")
         val dlModel = stringPreferencesKey("download_model")
         val onboarded = booleanPreferencesKey("onboarded")
+        val online = booleanPreferencesKey("online_barcodes")
     }
 
     val flow: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -54,6 +57,7 @@ class SettingsStore(private val context: Context) {
             downloadId = p[K.dl] ?: -1,
             downloadModelId = p[K.dlModel] ?: "",
             onboarded = p[K.onboarded] ?: false,
+            onlineBarcodes = p[K.online] ?: false,
         )
     }
 
@@ -67,5 +71,6 @@ class SettingsStore(private val context: Context) {
     suspend fun setDynamicColor(v: Boolean) = context.dataStore.edit { it[K.dyn] = v }
     suspend fun setTheme(v: ThemeMode) = context.dataStore.edit { it[K.theme] = v.name }
     suspend fun setOnboarded() = context.dataStore.edit { it[K.onboarded] = true }
+    suspend fun setOnlineBarcodes(v: Boolean) = context.dataStore.edit { it[K.online] = v }
     suspend fun setDownload(id: Long, modelId: String) = context.dataStore.edit { it[K.dl] = id; it[K.dlModel] = modelId }
 }

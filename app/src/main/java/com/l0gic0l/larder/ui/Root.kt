@@ -8,12 +8,14 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
@@ -32,6 +34,8 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -64,6 +68,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -436,6 +441,42 @@ private fun AddSheet(main: MainViewModel, onDismiss: () -> Unit, onScanReceipt: 
         location = "", notes = "",
     )
 
+    val settings by main.settings.collectAsStateWithLifecycle()
+    var askOnline by remember { mutableStateOf<String?>(null) }
+    var looking by remember { mutableStateOf(false) }
+    fun seedFrom(p: CatalogProduct) =
+        seedFrom(p.name, p.brand, p.category ?: com.l0gic0l.larder.domain.CategoryRules.categorize(p.displayName) ?: Category.OTHER)
+    fun notFound(code: String) {
+        android.widget.Toast.makeText(ctx, "Barcode $code wasn't found: type the name", android.widget.Toast.LENGTH_LONG).show()
+        onPick(seedFrom("", "", Category.OTHER).copy(notes = "Barcode $code"))
+    }
+    fun lookOnline(code: String) = scope.launch {
+        looking = true
+        val p = try { main.lookupOnline(code) } finally { looking = false }
+        if (p != null) onPick(seedFrom(p)) else notFound(code)
+    }
+    askOnline?.let { code ->
+        var always by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { askOnline = null },
+            icon = { Icon(Icons.Filled.QrCodeScanner, null) },
+            title = { Text("Look it up online?") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Barcode $code isn't in Larder's offline catalogues. Open Food Facts, a free product database, may know it. Only the barcode number is sent.")
+                    Row(Modifier.fillMaxWidth().clickable { always = !always }, verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(always, { always = it })
+                        Text("Always look up unknown barcodes")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton({ askOnline = null; if (always) main.setOnlineBarcodes(true); lookOnline(code) }) { Text("Look it up") }
+            },
+            dismissButton = { TextButton({ askOnline = null; notFound(code) }) { Text("Type it in") } },
+        )
+    }
+
     ModalBottomSheet(onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 16.dp)) {
             ListItem(
@@ -455,16 +496,17 @@ private fun AddSheet(main: MainViewModel, onDismiss: () -> Unit, onScanReceipt: 
                     scope.launch {
                         val code = runCatching { GmsBarcodeScanning.getClient(ctx).startScan().await().rawValue }.getOrNull() ?: return@launch
                         val p = main.lookupBarcode(code)
-                        if (p != null) onPick(seedFrom(p.name, p.brand, p.category ?: Category.OTHER))
-                        else {
-                            android.widget.Toast.makeText(ctx, "Barcode $code isn't in the catalogue: type the name", android.widget.Toast.LENGTH_LONG).show()
-                            onPick(seedFrom("", "", Category.OTHER).copy(notes = "Barcode $code"))
+                        when {
+                            p != null -> onPick(seedFrom(p))
+                            settings?.onlineBarcodes == true -> lookOnline(code)
+                            else -> askOnline = code
                         }
                     }
                 },
                 leadingContent = { Icon(Icons.Filled.QrCodeScanner, null) },
                 headlineContent = { Text("Scan a barcode") },
-                supportingContent = { Text("Looks it up in the offline catalogue") },
+                supportingContent = { Text(if (looking) "Looking it up on Open Food Facts…" else "Checks the offline catalogues first") },
+                trailingContent = if (looking) ({ CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }) else null,
             )
             ListItem(
                 modifier = Modifier.clickable {

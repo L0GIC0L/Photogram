@@ -170,6 +170,13 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
             }
             Toggle("Match wallpaper colours", "Material You dynamic colour", s.dynamicColor, vm::setDynamic)
 
+            Heading("Barcodes")
+            Toggle(
+                "Look up unknown barcodes online",
+                "Asks Open Food Facts, a free product database, about barcodes the offline catalogues don't know. Only the barcode number is sent.",
+                s.onlineBarcodes, vm::setOnlineBarcodes,
+            )
+
             Heading("Data")
             ListItem(
                 headlineContent = { Text("Back up everything") },

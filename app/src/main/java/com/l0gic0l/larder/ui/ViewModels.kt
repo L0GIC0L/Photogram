@@ -151,6 +151,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- catalog lookups (barcode / add)
     suspend fun lookupBarcode(code: String) = c.catalog.byCode(code)
+    /** Open Food Facts, for a barcode no catalogue has. Sends only the number. */
+    suspend fun lookupOnline(code: String) = c.onlineLookup.lookup(code, exact = true)
     suspend fun searchCatalog(text: String) = c.catalog.all().search(text, 8)
 
     // ---- expiry stamp scan
@@ -172,6 +174,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setTheme(v: ThemeMode) = viewModelScope.launch { c.settings.setTheme(v) }
     fun setDynamic(v: Boolean) = viewModelScope.launch { c.settings.setDynamicColor(v) }
     fun setOnboarded() = viewModelScope.launch { c.settings.setOnboarded() }
+    fun setOnlineBarcodes(v: Boolean) = viewModelScope.launch { c.settings.setOnlineBarcodes(v) }
     fun clearAliases() = viewModelScope.launch { repo.aliases.clear() }
     suspend fun exportCsv(): File = repo.exportCsv()
     suspend fun backup(to: Uri) = c.backup.write(to)

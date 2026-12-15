@@ -6,6 +6,7 @@ import android.util.Log
 import com.l0gic0l.larder.ai.LlmService
 import com.l0gic0l.larder.domain.Abbreviations
 import com.l0gic0l.larder.domain.AiPrompts
+import com.l0gic0l.larder.domain.CatalogProduct
 import com.l0gic0l.larder.domain.Category
 import com.l0gic0l.larder.domain.ShelfLife
 import com.l0gic0l.larder.domain.CategoryRules
@@ -66,6 +67,8 @@ class Enricher(
     private val catalog: Catalog,
     private val aliases: AliasDao,
     private val llm: LlmService,
+    /** Online barcode lookup, or null while the user hasn't allowed it. */
+    private val online: suspend () -> OnlineLookup? = { null },
 ) {
     sealed interface Progress {
         data class Step(val label: String) : Progress
@@ -88,6 +91,17 @@ class Enricher(
         // Undo OCR word splits ("Whi te Rice") before matching; the review screen still shows the OCR text.
         val words = matcher ?: catalog.matcher(Stores.find("Aldi"))
         val lines = parsedLines.map { if (words == null) it else it.copy(name = words.repairOcr(it.name)) }
+        // Product barcodes (UPC/EAN: 11+ digits; shorter numbers are a store's own item numbers)
+        // that no catalogue knows, asked online if the user allowed it.
+        val unknown = lines.indices.filter { i ->
+            lines[i].code?.let { it.count(Char::isDigit) >= 11 && catalog.byCode(it, chain) == null } == true
+        }
+        val fromWeb = HashMap<Int, CatalogProduct>()
+        val web = if (unknown.isEmpty()) null else online()
+        if (web != null) {
+            onProgress(Progress.Step("Looking up barcodes online"))
+            for (i in unknown) web.lookup(lines[i].code!!)?.let { fromWeb[i] = it }
+        }
         val out = ArrayList<DraftItem>(lines.size)
         val needsAi = mutableListOf<Int>()
         val lifeOnly = mutableSetOf<Int>()
@@ -99,7 +113,7 @@ class Enricher(
             val draft: DraftItem = when {
                 alias != null -> make(key, line, price, alias.name, alias.brand, alias.category, alias.storage, MatchSource.LEARNED, purchase, chain, keepStorage = true)
                 else -> {
-                    val byCode = line.code?.let { catalog.byCode(it, chain) }
+                    val byCode = line.code?.let { catalog.byCode(it, chain) } ?: fromWeb[idx]
                     val m = byCode?.let { MatchResult(it, 1.0) } ?: matcher?.match(line.name, threshold, chain)
                     val expanded = Abbreviations.expand(ProductMatcher.stripBrandAbbrev(line.name, chain))
                     val ruleCat = CategoryRules.categorize(expanded)
@@ -109,7 +123,8 @@ class Enricher(
                         (byCode != null || chain?.readableNames != false || m.coverage >= 0.6)
                     if (m != null && strong) {
                         val cat = m.product.category ?: CategoryRules.categorize(m.product.displayName) ?: ruleCat ?: Category.OTHER
-                        make(key, line, price, m.product.name, m.product.brand, cat, cat.defaultStorage, MatchSource.CATALOG, purchase, chain)
+                        val source = if (idx in fromWeb) MatchSource.BARCODE else MatchSource.CATALOG
+                        make(key, line, price, m.product.name, m.product.brand, cat, cat.defaultStorage, source, purchase, chain)
                     } else if (m != null) {
                         // Weak match ("Yellow Onions" -> "Onion"): the receipt's own words make the
                         // better name; the catalog only helps with the brand and, failing rules, the category.
