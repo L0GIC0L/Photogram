@@ -1,5 +1,16 @@
 package com.l0gic0l.larder.ui.receipts
 
+import android.content.Intent
+import android.widget.Toast
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import com.l0gic0l.larder.domain.Transcript
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -171,16 +182,14 @@ fun ReceiptDetailPane(
                     },
                 )
             }
-            if (r.rawText.isNotBlank()) item {
-                Card(
-                    Modifier.fillMaxWidth().padding(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
-                ) {
-                    Column(Modifier.padding(16.dp)) {
-                        TextButton({ showText = !showText }) { Text(if (showText) "Hide scanned text" else "Show scanned text") }
-                        if (showText) Text(r.rawText, style = Mono)
-                    }
+            item {
+                val transcript = remember(r, items) {
+                    Transcript.build(
+                        r.store, r.date, items.map { Transcript.Line(it.name, it.rawName, it.quantity, it.price) },
+                        r.subtotal, r.tax, r.total, r.rawText,
+                    )
                 }
+                TranscriptCard(transcript, open = showText, onToggle = { showText = !showText })
             }
         }
     }
@@ -220,6 +229,34 @@ fun ZoomImage(path: String, onClose: () -> Unit) {
                     .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
             )
             IconButton(onClose, Modifier.align(Alignment.TopEnd).padding(16.dp)) { Icon(Icons.Filled.Close, "Close") }
+        }
+    }
+}
+
+/** The receipt as plain text, with copy and share. */
+@Composable
+fun TranscriptCard(text: String, open: Boolean, onToggle: () -> Unit) {
+    val ctx = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    Card(
+        Modifier.fillMaxWidth().padding(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+    ) {
+        Column(Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Transcript", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f).padding(start = 4.dp))
+                IconButton({ clipboard.setText(AnnotatedString(text)); Toast.makeText(ctx, "Transcript copied", Toast.LENGTH_SHORT).show() }) {
+                    Icon(Icons.Filled.ContentCopy, "Copy transcript")
+                }
+                IconButton({
+                    val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+                    ctx.startActivity(Intent.createChooser(send, "Share transcript"))
+                }) { Icon(Icons.Filled.Share, "Share transcript") }
+            }
+            TextButton(onToggle) { Text(if (open) "Hide transcript" else "Show transcript") }
+            if (open) SelectionContainer {
+                Text(text, style = Mono, modifier = Modifier.horizontalScroll(rememberScrollState()).padding(4.dp))
+            }
         }
     }
 }

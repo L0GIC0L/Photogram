@@ -1,3 +1,5 @@
+@file:UseSerializers(LocalDateSerializer::class)
+
 package com.l0gic0l.larder.data
 
 import android.util.Log
@@ -14,8 +16,11 @@ import com.l0gic0l.larder.domain.Resolve
 import com.l0gic0l.larder.domain.Resolved
 import com.l0gic0l.larder.domain.Storage
 import java.time.LocalDate
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.UseSerializers
 
 /** An item on the review screen, before it is saved. */
+@Serializable
 data class DraftItem(
     val key: Long,
     val raw: String,

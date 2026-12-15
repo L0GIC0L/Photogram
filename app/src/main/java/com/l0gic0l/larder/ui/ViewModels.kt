@@ -10,6 +10,7 @@ import com.l0gic0l.larder.ai.LlmState
 import com.l0gic0l.larder.ai.ModelOption
 import com.l0gic0l.larder.data.AppSettings
 import com.l0gic0l.larder.data.DraftItem
+import com.l0gic0l.larder.data.ScanJob
 import com.l0gic0l.larder.data.Enricher
 import com.l0gic0l.larder.data.ItemEntity
 import com.l0gic0l.larder.data.MatchSource
@@ -24,6 +25,7 @@ import com.l0gic0l.larder.domain.Storage
 import com.l0gic0l.larder.notify.ExpiryWorker
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -173,9 +175,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 // --------------------------------------------------------------------------------------------
 
 data class ScanState(
+    val jobId: String? = null,
     val busy: Boolean = false,
     val step: String = "",
     val aiProgress: Pair<Int, Int>? = null,
+    /** Receipts ahead of this one in the queue. */
+    val ahead: Int = 0,
     val images: List<String> = emptyList(),
     val rows: List<String> = emptyList(),
     val store: String = "",
@@ -185,53 +190,60 @@ data class ScanState(
     val total: Double? = null,
     val drafts: List<DraftItem> = emptyList(),
     val error: String? = null,
+    val failed: Boolean = false,
     val saved: Boolean = false,
 ) {
     val includedSum get() = drafts.filter { it.include }.sumOf { it.price }
 }
 
+/**
+ * The review screen for one receipt. The reading itself happens in [com.l0gic0l.larder.data.ScanQueue],
+ * so leaving this screen never loses a scan: it waits in the queue until checked.
+ */
 class ScanViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(ScanState())
     val state = _state.asStateFlow()
+    val queue = c.queue.jobs
     private var nextKey = 10_000L
+    private var watch: kotlinx.coroutines.Job? = null
 
-    /** The running scan. Only one runs at a time: OCR and the AI model are both heavy native code. */
-    private var job: kotlinx.coroutines.Job? = null
-    @Volatile private var skipAi = false
-
+    /** Queue freshly scanned pages as one receipt and show its progress. */
     fun process(uris: List<Uri>) {
-        val previous = job
-        skipAi = false
+        watch?.cancel()
         _state.value = ScanState(busy = true, step = "Saving scan")
-        job = viewModelScope.launch {
-            previous?.cancelAndJoin()
-            try {
-                val paths = c.repo.persistImages(uris)
-                _state.update { it.copy(images = paths, step = "Reading text") }
-                val rows = paths.flatMap { c.ocr.rows(Uri.fromFile(File(it))) }
-                val parsed = ReceiptParser.parse(rows)
-                val date = parsed.date ?: LocalDate.now()
-                _state.update {
-                    it.copy(
-                        rows = rows, store = parsed.store ?: "", date = date,
-                        subtotal = parsed.subtotal, tax = parsed.tax, total = parsed.total, step = "Matching products",
-                    )
-                }
-                if (parsed.lines.isEmpty()) {
-                    _state.update { it.copy(busy = false, error = "No priced lines found. Try a flatter, brighter photo, or add items by hand.") }
-                    return@launch
-                }
-                val drafts = c.enricher.enrich(parsed.store, parsed.lines, date, onProgress = { p ->
-                    when (p) {
-                        is Enricher.Progress.Step -> _state.update { it.copy(step = p.label) }
-                        is Enricher.Progress.Ai -> _state.update { it.copy(aiProgress = p.done to p.total) }
+        watch = viewModelScope.launch {
+            val id = c.queue.enqueue(uris)
+            if (id == null) _state.value = ScanState(error = "Couldn't save the scanned pages. Please try again.", failed = true)
+            else open(id)
+        }
+    }
+
+    /** Show a queued receipt: live progress while it is read, then its items to check. */
+    fun open(id: String) {
+        watch?.cancel()
+        _state.value = ScanState(jobId = id, busy = true, step = "Waiting its turn")
+        watch = viewModelScope.launch {
+            // first { } keeps listening until the receipt is read, then stops so edits aren't overwritten.
+            c.queue.jobs.first { list ->
+                val j = list.firstOrNull { it.id == id } ?: return@first false
+                when (j.status) {
+                    ScanJob.Status.QUEUED, ScanJob.Status.WORKING -> { _state.update {
+                        it.copy(
+                            busy = true, images = j.images, store = j.store, date = j.date ?: it.date,
+                            step = if (j.status == ScanJob.Status.QUEUED) "Waiting its turn" else j.step,
+                            aiProgress = if (j.aiTotal > 0) j.aiDone to j.aiTotal else null,
+                            ahead = list.count { o -> o.createdAt < j.createdAt && (o.status == ScanJob.Status.QUEUED || o.status == ScanJob.Status.WORKING) },
+                        )
+                    }; false }
+                    ScanJob.Status.READY, ScanJob.Status.FAILED -> {
+                        _state.value = ScanState(
+                            jobId = id, images = j.images, rows = j.rows, store = j.store, date = j.date ?: j.scannedOn,
+                            subtotal = j.subtotal, tax = j.tax, total = j.total, drafts = j.drafts, error = j.error,
+                            failed = j.status == ScanJob.Status.FAILED,
+                        )
+                        true
                     }
-                }, skipAi = { skipAi })
-                _state.update { it.copy(drafts = drafts, busy = false, step = "", aiProgress = null) }
-            } catch (c: kotlinx.coroutines.CancellationException) {
-                throw c
-            } catch (t: Throwable) {
-                _state.update { it.copy(busy = false, error = t.message ?: "Scan failed") }
+                }
             }
         }
     }
@@ -253,17 +265,23 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
         ))
     }
     fun remove(d: DraftItem) = _state.update { s -> s.copy(drafts = s.drafts.filterNot { it.key == d.key }) }
+
     /** Stop asking the AI; lines it hasn't reached keep the rule-based guess. */
-    fun skipAi() {
-        skipAi = true
-        c.llm.cancelCurrent()
-        _state.update { it.copy(step = "Finishing without AI") }
+    fun skipAi() { _state.value.jobId?.let(c.queue::skipAi) }
+
+    fun retry() { _state.value.jobId?.let { c.queue.retry(it); open(it) } }
+
+    /** Leave the screen. The receipt stays in the queue (still reading, or ready to check later). */
+    fun close() {
+        watch?.cancel()
+        watch = null
+        _state.value = ScanState()
     }
 
-    fun reset() {
-        job?.cancel()
-        job = null
-        _state.value = ScanState()
+    /** Throw this scan away, photos included. */
+    fun discard() {
+        _state.value.jobId?.let { c.queue.remove(it, deleteImages = true) }
+        close()
     }
 
     @androidx.annotation.VisibleForTesting
@@ -278,6 +296,7 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                 if (d.category.kind != Kind.FOOD) d.copy(storage = Storage.NONE) else d
             },
         )
+        s.jobId?.let { c.queue.remove(it, deleteImages = false) }
         _state.update { it.copy(saved = true) }
     }
 }

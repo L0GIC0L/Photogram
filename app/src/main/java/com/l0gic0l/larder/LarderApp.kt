@@ -11,6 +11,8 @@ import com.l0gic0l.larder.data.SettingsStore
 import com.l0gic0l.larder.notify.ExpiryWorker
 import com.l0gic0l.larder.notify.Notifications
 import com.l0gic0l.larder.ocr.Ocr
+import com.l0gic0l.larder.data.ScanQueue
+import com.l0gic0l.larder.data.ScanWorker
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -27,17 +29,35 @@ class AppContainer(app: Application) {
     val llm = LlmService(app, settings, models)
     val enricher = Enricher(catalog, db.aliases(), llm)
     val ocr = Ocr(app)
+    val queue = ScanQueue(app, repo, ocr, enricher, llm)
 }
 
 class LarderApp : Application() {
     lateinit var container: AppContainer
         private set
 
+    /** True while any activity is on screen: no "ready" notification for what the user is watching. */
+    @Volatile var inForeground = false
+        private set
+    private var started = 0
+
     override fun onCreate() {
         super.onCreate()
         CrashLog.install(this)
         container = AppContainer(this)
         Notifications.createChannel(this)
+        ScanWorker.createChannels(this)
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(a: android.app.Activity) { started++; inForeground = true }
+            override fun onActivityStopped(a: android.app.Activity) { started--; inForeground = started > 0 }
+            override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
+            override fun onActivityResumed(a: android.app.Activity) {}
+            override fun onActivityPaused(a: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
+            override fun onActivityDestroyed(a: android.app.Activity) {}
+        })
+        // Receipts still waiting from last time (app closed or killed mid-read) carry on.
+        if (container.queue.hasQueued()) runCatching { ScanWorker.start(this) }
         container.scope.launch {
             // Shelf-life rules improved in 1.0.3: refresh estimated dates once.
             val flag = java.io.File(filesDir, "estimates_v2")

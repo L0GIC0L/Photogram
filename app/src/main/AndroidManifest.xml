@@ -45,6 +45,12 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- WorkManager's foreground service, used while scanned receipts are read in the background -->
+        <service
+            android:name="androidx.work.impl.foreground.SystemForegroundService"
+            android:foregroundServiceType="dataSync"
+            tools:node="merge" />
+
         <!-- Native GPU delegate for LiteRT-LM -->
         <uses-native-library android:name="libOpenCL.so" android:required="false" />
         <uses-native-library android:name="libOpenCL-pixel.so" android:required="false" />

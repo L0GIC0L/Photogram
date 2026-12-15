@@ -113,31 +113,45 @@ enum class Tab(val label: String, val icon: ImageVector) {
 }
 
 @Composable
-fun LarderRoot(main: MainViewModel, scan: ScanViewModel, settings: AppSettings, sharedImage: MutableState<Uri?>) {
+fun LarderRoot(
+    main: MainViewModel, scan: ScanViewModel, settings: AppSettings, sharedImage: MutableState<Uri?>,
+    openQueue: MutableState<Boolean> = remember { mutableStateOf(false) },
+) {
     val nav = rememberNavController()
+    val showReview = {
+        if (nav.currentDestination?.route != "review") nav.navigate("review") { launchSingleTop = true }
+    }
     val scanLauncher = rememberDocumentScanner(pageLimit = 5) { uris ->
         scan.process(uris)
-        nav.navigate("review")
+        showReview()
     }
+    val openJob: (String) -> Unit = { id -> scan.open(id); showReview() }
     LaunchedEffect(sharedImage.value) {
         sharedImage.value?.let { uri ->
             sharedImage.value = null
             scan.process(listOf(uri))
-            nav.navigate("review")
+            showReview()
+        }
+    }
+    // Tapped "ready to check": open the oldest receipt waiting for a look.
+    LaunchedEffect(openQueue.value) {
+        if (openQueue.value) {
+            openQueue.value = false
+            scan.queue.value.firstOrNull { it.status == com.l0gic0l.larder.data.ScanJob.Status.READY }?.let { openJob(it.id) }
         }
     }
 
     NavHost(nav, startDestination = "home") {
         composable("home") {
             Home(
-                main = main, settings = settings,
-                onScan = scanLauncher,
+                main = main, settings = settings, scan = scan,
+                onScan = scanLauncher, onOpenJob = openJob,
                 onSettings = { nav.navigate("settings") },
                 onChat = { prompt -> nav.navigate("chat?q=" + URLEncoder.encode(prompt ?: "", "UTF-8")) },
             )
         }
         composable("review") {
-            ReviewScreen(scan, onClose = { nav.popBackStack() }, onSaved = { nav.popBackStack() })
+            ReviewScreen(scan, onClose = { nav.popBackStack() }, onSaved = { nav.popBackStack() }, onScanAnother = scanLauncher)
         }
         composable("settings") { SettingsScreen(main, settings, onBack = { nav.popBackStack() }) }
         composable("chat?q={q}") { entry ->
@@ -151,7 +165,9 @@ fun LarderRoot(main: MainViewModel, scan: ScanViewModel, settings: AppSettings, 
 private fun Home(
     main: MainViewModel,
     settings: AppSettings,
+    scan: ScanViewModel,
     onScan: () -> Unit,
+    onOpenJob: (String) -> Unit,
     onSettings: () -> Unit,
     onChat: (String?) -> Unit,
 ) {
@@ -167,6 +183,7 @@ private fun Home(
     val shopping by main.shopping.collectAsStateWithLifecycle()
     val restock by main.restock.collectAsStateWithLifecycle()
     val stats by main.stats.collectAsStateWithLifecycle()
+    val queue by scan.queue.collectAsStateWithLifecycle()
 
     if (!settings.onboarded) Welcome(main, onDone = main::setOnboarded, onSettings = { main.setOnboarded(); onSettings() })
     else RequestNotificationPermissionOnce()
@@ -211,7 +228,9 @@ private fun Home(
             },
             containerColor = MaterialTheme.colorScheme.surface,
         ) { pad ->
-            androidx.compose.foundation.layout.Box(Modifier.padding(pad)) {
+            Column(Modifier.padding(pad)) {
+                if (!searching) com.l0gic0l.larder.ui.scan.QueueBar(queue, onOpenJob)
+                androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
                 if (searching) {
                     SearchResults(main) { id -> openItem = id }
                 } else when (tab) {
@@ -226,6 +245,7 @@ private fun Home(
                     Tab.RECEIPTS -> ReceiptsListDetail(main, receipts, jumpToReceipt, onConsumed = { jumpToReceipt = null }, onScan = onScan)
                     Tab.LIST -> ShoppingScreen(main, shopping, restock)
                     Tab.INSIGHTS -> InsightsScreen(stats, hasData = !receipts.isNullOrEmpty())
+                }
                 }
             }
         }

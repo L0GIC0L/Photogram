@@ -1,5 +1,12 @@
 package com.l0gic0l.larder.ui.scan
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DocumentScanner
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import com.l0gic0l.larder.domain.Transcript
+import com.l0gic0l.larder.ui.receipts.TranscriptCard
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -82,20 +89,26 @@ import com.l0gic0l.larder.ui.theme.Mono
 import java.io.File
 
 @Composable
-fun ReviewScreen(vm: ScanViewModel, onClose: () -> Unit, onSaved: () -> Unit) {
+fun ReviewScreen(vm: ScanViewModel, onClose: () -> Unit, onSaved: () -> Unit, onScanAnother: () -> Unit) {
     val s by vm.state.collectAsStateWithLifecycle()
     var editing by remember { mutableStateOf<DraftItem?>(null) }
     var pickDate by remember { mutableStateOf(false) }
     var zoom by remember { mutableStateOf<String?>(null) }
+    var confirmDiscard by remember { mutableStateOf(false) }
+    var showTranscript by remember { mutableStateOf(false) }
     val wide = currentWindowAdaptiveInfo().windowSizeClass.isWidthAtLeastBreakpoint(WindowSizeClass.WIDTH_DP_EXPANDED_LOWER_BOUND)
 
-    LaunchedEffect(s.saved) { if (s.saved) { onSaved(); vm.reset() } }
+    LaunchedEffect(s.saved) { if (s.saved) { onSaved(); vm.close() } }
+    BackHandler { vm.close(); onClose() }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 title = { Text(if (s.busy) "Reading receipt" else "Check & add") },
-                navigationIcon = { IconButton({ vm.reset(); onClose() }) { Icon(Icons.Filled.Close, "Cancel") } },
+                navigationIcon = { IconButton({ vm.close(); onClose() }) { Icon(Icons.Filled.Close, "Close") } },
+                actions = {
+                    if (s.jobId != null) IconButton({ confirmDiscard = true }) { Icon(Icons.Filled.Delete, "Discard scan") }
+                },
             )
         },
         floatingActionButton = {
@@ -110,7 +123,11 @@ fun ReviewScreen(vm: ScanViewModel, onClose: () -> Unit, onSaved: () -> Unit) {
         },
     ) { pad ->
         when {
-            s.busy -> Working(s, Modifier.padding(pad), onSkipAi = vm::skipAi)
+            s.busy -> Working(
+                s, Modifier.padding(pad), onSkipAi = vm::skipAi,
+                onBackground = { vm.close(); onClose() },
+                onScanAnother = onScanAnother,
+            )
             else -> Row(Modifier.fillMaxSize().padding(pad)) {
                 if (wide && s.images.isNotEmpty()) {
                     // Unfolded: receipt on the left, items on the right.
@@ -127,7 +144,10 @@ fun ReviewScreen(vm: ScanViewModel, onClose: () -> Unit, onSaved: () -> Unit) {
                     item { Header(s, vm, onPickDate = { pickDate = true }, onZoom = { zoom = it }, showThumb = !wide) }
                     if (s.error != null) item {
                         Card(Modifier.fillMaxWidth().padding(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
-                            Text(s.error!!, Modifier.padding(16.dp))
+                            Column(Modifier.padding(16.dp)) {
+                                Text(s.error!!)
+                                if (s.failed) TextButton(vm::retry) { Text("Try reading it again") }
+                            }
                         }
                     }
                     items(s.drafts, key = { it.key }) { d ->
@@ -138,7 +158,16 @@ fun ReviewScreen(vm: ScanViewModel, onClose: () -> Unit, onSaved: () -> Unit) {
                             AssistChip({ vm.addBlank(); editing = vm.state.value.drafts.last() }, label = { Text("Add a missed line") }, leadingIcon = { Icon(Icons.Filled.Add, null) })
                         }
                     }
-                    if (s.rows.isNotEmpty()) item { RawText(s.rows) }
+                    if (s.rows.isNotEmpty() || s.drafts.isNotEmpty()) item {
+                        val transcript = remember(s.drafts, s.rows, s.store, s.date, s.total) {
+                            Transcript.build(
+                                s.store.ifBlank { "Unknown store" }, s.date,
+                                s.drafts.filter { it.include }.map { Transcript.Line(it.name, it.raw, it.quantity, it.price) },
+                                s.subtotal, s.tax, s.total, s.rows.joinToString("\n"),
+                            )
+                        }
+                        TranscriptCard(transcript, open = showTranscript, onToggle = { showTranscript = !showTranscript })
+                    }
                 }
             }
         }
@@ -154,10 +183,17 @@ fun ReviewScreen(vm: ScanViewModel, onClose: () -> Unit, onSaved: () -> Unit) {
     }
     if (pickDate) DatePickDialog(s.date, onDismiss = { pickDate = false }, allowClear = false, onPick = { it?.let(vm::setDate); pickDate = false })
     zoom?.let { ZoomImage(it) { zoom = null } }
+    if (confirmDiscard) AlertDialog(
+        onDismissRequest = { confirmDiscard = false },
+        title = { Text("Discard this scan?") },
+        text = { Text("The photo and anything read from it will be deleted. Nothing is added to your pantry.") },
+        confirmButton = { TextButton({ confirmDiscard = false; vm.discard(); onClose() }) { Text("Discard") } },
+        dismissButton = { TextButton({ confirmDiscard = false }) { Text("Keep") } },
+    )
 }
 
 @Composable
-private fun Working(s: ScanState, modifier: Modifier, onSkipAi: () -> Unit) {
+private fun Working(s: ScanState, modifier: Modifier, onSkipAi: () -> Unit, onBackground: () -> Unit, onScanAnother: () -> Unit) {
     Column(modifier.fillMaxSize().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         CircularProgressIndicator(Modifier.size(56.dp))
         Spacer(Modifier.height(24.dp))
@@ -171,6 +207,20 @@ private fun Working(s: ScanState, modifier: Modifier, onSkipAi: () -> Unit) {
             OutlinedButton(onClick = onSkipAi) { Text("Skip AI, use quick guesses") }
         }
         if (s.store.isNotBlank()) { Spacer(Modifier.height(8.dp)); Text("${s.store} · ${s.date.long()}", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        if (s.ahead > 0) {
+            Spacer(Modifier.height(8.dp))
+            Text("${s.ahead} receipt${if (s.ahead == 1) "" else "s"} ahead of this one", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (s.jobId != null) {
+            Spacer(Modifier.height(32.dp))
+            Button(onClick = onScanAnother) { Icon(Icons.Filled.DocumentScanner, null); Spacer(Modifier.width(8.dp)); Text("Scan another receipt") }
+            Spacer(Modifier.height(8.dp))
+            TextButton(onClick = onBackground) { Text("Keep reading in the background") }
+            Text(
+                "You'll find it at the top of the app, ready to check.",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
@@ -269,18 +319,5 @@ private fun SourceTag(src: MatchSource) {
     }
     Surface(color = bg, contentColor = fg, shape = MaterialTheme.shapes.extraSmall) {
         Text(src.label, Modifier.padding(horizontal = 6.dp, vertical = 1.dp), style = MaterialTheme.typography.labelSmall)
-    }
-}
-
-@Composable
-private fun RawText(rows: List<String>) {
-    var open by remember { mutableStateOf(false) }
-    Box(Modifier.padding(16.dp)) {
-        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
-            Column(Modifier.padding(12.dp).fillMaxWidth()) {
-                TextButton({ open = !open }) { Text(if (open) "Hide scanned text" else "Show all scanned text (${rows.size} rows)") }
-                if (open) Text(rows.joinToString("\n"), style = Mono)
-            }
-        }
     }
 }

@@ -33,6 +33,10 @@ import com.l0gic0l.larder.ui.ScanViewModel
 import com.l0gic0l.larder.ui.theme.LarderTheme
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_OPEN_QUEUE = "open_queue"
+    }
+
     private val main: MainViewModel by viewModels()
     private val scan: ScanViewModel by viewModels()
 
@@ -41,6 +45,9 @@ class MainActivity : ComponentActivity() {
 
     /** Report from the previous run's crash, shown once so it can be copied or shared. */
     private val crashReport = mutableStateOf<String?>(null)
+
+    /** Opened from the "receipts ready" notification. */
+    private val openQueue = mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -51,7 +58,7 @@ class MainActivity : ComponentActivity() {
             val settings by main.settings.collectAsStateWithLifecycle()
             val s = settings ?: return@setContent
             LarderTheme(mode = s.theme, dynamic = s.dynamicColor) {
-                LarderRoot(main = main, scan = scan, settings = s, sharedImage = sharedImage)
+                LarderRoot(main = main, scan = scan, settings = s, sharedImage = sharedImage, openQueue = openQueue)
                 crashReport.value?.let { report ->
                     CrashDialog(report) { CrashLog.clear(this); crashReport.value = null }
                 }
@@ -65,6 +72,11 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleShare(intent: Intent?) {
+        if (intent?.getBooleanExtra(EXTRA_OPEN_QUEUE, false) == true) {
+            intent.removeExtra(EXTRA_OPEN_QUEUE)
+            openQueue.value = true
+            com.l0gic0l.larder.data.ScanWorker.clearReadyNotice(this)
+        }
         if (intent?.action == Intent.ACTION_SEND && intent.type?.startsWith("image/") == true) {
             @Suppress("DEPRECATION")
             val uri = if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)

@@ -25,6 +25,7 @@ import com.l0gic0l.larder.ui.ScanViewModel
 import com.l0gic0l.larder.ui.scan.ReviewScreen
 import com.l0gic0l.larder.ui.theme.LarderTheme
 import kotlinx.coroutines.runBlocking
+import androidx.compose.ui.test.performScrollToNode
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -131,9 +132,38 @@ abstract class ScreensBase {
                 draft(6, "BAG FEE", "Bag Fee", "", Category.FEE, Storage.NONE, 0.10, MatchSource.RULES, include = false),
             ),
         ))
-        compose.setContent { LarderTheme(dynamic = false) { ReviewScreen(scan, onClose = {}, onSaved = {}) } }
+        compose.setContent { LarderTheme(dynamic = false) { ReviewScreen(scan, onClose = {}, onSaved = {}, onScanAnother = {}) } }
         compose.waitForIdle()
         shot("0-review")
+        compose.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction()).onFirst().performScrollToNode(androidx.compose.ui.test.hasText("Show transcript"))
+        compose.onAllNodesWithText("Show transcript").onFirst().performClick()
+        compose.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction()).onFirst().performScrollToNode(androidx.compose.ui.test.hasText("Scanned text", substring = true))
+        compose.waitForIdle()
+        shot("0-review-transcript")
+    }
+
+    @Test fun readingAndQueue() {
+        val scan = ScanViewModel(app)
+        scan.showForPreview(ScanState(jobId = "x", busy = true, step = "Asking the on-device AI", aiProgress = 3 to 10, ahead = 1, store = "Aldi"))
+        val now = System.currentTimeMillis()
+        val jobs = listOf(
+            com.l0gic0l.larder.data.ScanJob("a", now - 120_000, emptyList(), com.l0gic0l.larder.data.ScanJob.Status.READY, store = "Aldi",
+                drafts = List(28) { DraftItem(it.toLong(), "", "x", "", Category.OTHER, Storage.NONE, 1.0, 1.0, null, null, null, MatchSource.RULES) }),
+            com.l0gic0l.larder.data.ScanJob("b", now - 60_000, emptyList(), com.l0gic0l.larder.data.ScanJob.Status.WORKING, store = "Walmart", aiDone = 3, aiTotal = 10),
+            com.l0gic0l.larder.data.ScanJob("c", now, emptyList(), com.l0gic0l.larder.data.ScanJob.Status.QUEUED),
+        )
+        compose.setContent {
+            LarderTheme(dynamic = false) {
+                androidx.compose.foundation.layout.Column {
+                    com.l0gic0l.larder.ui.scan.QueueBar(jobs) {}
+                    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.weight(1f)) {
+                        ReviewScreen(scan, onClose = {}, onSaved = {}, onScanAnother = {})
+                    }
+                }
+            }
+        }
+        compose.waitForIdle()
+        shot("0-reading-queue")
     }
 
     private fun androidx.compose.ui.test.junit4.AndroidComposeTestRule<*, *>.onAllNodesWithContentDescriptionFirst(desc: String) {
