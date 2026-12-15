@@ -10,6 +10,7 @@ import androidx.room.withTransaction
 import com.l0gic0l.larder.domain.Category
 import com.l0gic0l.larder.domain.ItemStatus
 import com.l0gic0l.larder.domain.Kind
+import com.l0gic0l.larder.domain.NameCase
 import com.l0gic0l.larder.domain.Storage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -165,6 +166,26 @@ class Repository(
             if (fresh != item.expiryDate) { items.upsert(item.copy(expiryDate = fresh)); changed++ }
         }
         return changed
+    }
+
+    /**
+     * Names saved from catalogues in capitals ("WHOLE MILK") in title case, as new scans now give
+     * them. Names typed by hand stay as typed. Returns how many items changed.
+     */
+    suspend fun tidyNames(): Int = db.withTransaction {
+        var changed = 0
+        for (item in items.everything()) {
+            if (item.source == MatchSource.MANUAL) continue
+            val name = NameCase.tidy(item.name)
+            val brand = NameCase.tidy(item.brand)
+            if (name != item.name || brand != item.brand) { items.upsert(item.copy(name = name, brand = brand)); changed++ }
+        }
+        for (a in aliases.everything()) {
+            val name = NameCase.tidy(a.name)
+            val brand = NameCase.tidy(a.brand)
+            if (name != a.name || brand != a.brand) aliases.upsert(a.copy(name = name, brand = brand))
+        }
+        changed
     }
 
     /** Moves food between fridge/freezer/pantry and re-estimates the date from today. */

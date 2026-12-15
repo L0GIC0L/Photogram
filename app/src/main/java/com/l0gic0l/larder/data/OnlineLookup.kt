@@ -6,6 +6,7 @@ import com.l0gic0l.larder.BuildConfig
 import com.l0gic0l.larder.domain.Barcodes
 import com.l0gic0l.larder.domain.CatalogProduct
 import com.l0gic0l.larder.domain.Category
+import com.l0gic0l.larder.domain.NameCase
 import com.l0gic0l.larder.domain.OffCategories
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -103,7 +104,8 @@ class OnlineLookup internal constructor(
         }
     }
 
-    private fun Entry.toProduct(code: String) = CatalogProduct(code, name, brand, Category.fromKey(category), size)
+    private fun Entry.toProduct(code: String) =
+        CatalogProduct(code, NameCase.tidy(name), NameCase.tidy(brand), Category.fromKey(category), size)
 
     companion object {
         /** A barcode nobody knew is asked about again after a month: Open Food Facts grows. */

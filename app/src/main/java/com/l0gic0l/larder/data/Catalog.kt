@@ -4,6 +4,7 @@ import android.content.Context
 import com.l0gic0l.larder.domain.Barcodes
 import com.l0gic0l.larder.domain.CatalogProduct
 import com.l0gic0l.larder.domain.Category
+import com.l0gic0l.larder.domain.NameCase
 import com.l0gic0l.larder.domain.ProductMatcher
 import com.l0gic0l.larder.domain.StoreInfo
 import com.l0gic0l.larder.domain.Stores
@@ -63,8 +64,9 @@ class Catalog(private val context: Context, private val scope: CoroutineScope) {
             val a = row as JsonArray
             CatalogProduct(
                 code = a[0].jsonPrimitive.content,
-                name = a[1].jsonPrimitive.content,
-                brand = a[2].jsonPrimitive.content,
+                // A few hundred names come in capitals ("WHOLE MILK"): shown in title case.
+                name = NameCase.tidy(a[1].jsonPrimitive.content),
+                brand = NameCase.tidy(a[2].jsonPrimitive.content),
                 category = Category.fromKey(a[3].jsonPrimitive.content),
                 size = a.getOrNull(4)?.jsonPrimitive?.content ?: "",
             )

@@ -124,6 +124,7 @@ interface AliasDao {
     @Query("SELECT * FROM aliases WHERE `key` = :key")
     suspend fun get(key: String): AliasEntity?
     @Upsert suspend fun upsert(a: AliasEntity)
+    @Query("SELECT * FROM aliases") suspend fun everything(): List<AliasEntity>
     @Query("SELECT COUNT(*) FROM aliases") fun count(): Flow<Int>
     @Query("DELETE FROM aliases") suspend fun clear()
 }

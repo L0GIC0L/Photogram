@@ -81,6 +81,10 @@ class LarderApp : Application() {
             val flag = java.io.File(filesDir, "estimates_v3")
             if (!flag.exists()) runCatching { container.repo.reEstimateExpiries(); flag.writeText("done") }
                 .onFailure { android.util.Log.w("Larder", "Could not refresh dates", it) }
+            // 1.0.7 shows catalogue names in capitals in title case: fix the ones already saved, once.
+            val names = java.io.File(filesDir, "names_v1")
+            if (!names.exists()) runCatching { container.repo.tidyNames(); names.writeText("done") }
+                .onFailure { android.util.Log.w("Larder", "Could not tidy names", it) }
         }
     }
 }
