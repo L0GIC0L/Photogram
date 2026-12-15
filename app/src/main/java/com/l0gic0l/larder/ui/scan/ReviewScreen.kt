@@ -142,6 +142,20 @@ fun ReviewScreen(vm: ScanViewModel, onClose: () -> Unit, onSaved: () -> Unit, on
                 }
                 LazyColumn(Modifier.weight(0.58f).fillMaxHeight(), contentPadding = PaddingValues(bottom = 120.dp)) {
                     item { Header(s, vm, onPickDate = { pickDate = true }, onZoom = { zoom = it }, showThumb = !wide) }
+                    s.duplicateOf?.let { dup ->
+                        item {
+                            Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
+                                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text("This receipt may be a duplicate", style = MaterialTheme.typography.titleSmall)
+                                    Text(dup, style = MaterialTheme.typography.bodyMedium)
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                        TextButton(vm::dismissDuplicate) { Text("Keep both") }
+                                        TextButton({ confirmDiscard = true }) { Text("Discard this scan") }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (s.error != null) item {
                         Card(Modifier.fillMaxWidth().padding(16.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)) {
                             Column(Modifier.padding(16.dp)) {

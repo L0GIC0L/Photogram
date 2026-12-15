@@ -144,7 +144,8 @@ abstract class ScreensBase {
             warrantyUntil = null, source = src, include = include,
         )
         scan.showForPreview(ScanState(
-            store = "Walmart", date = d, total = 37.47, tax = 1.02,
+            store = "Walmart", date = d, total = 37.47, tax = 1.02, jobId = "w",
+            duplicateOf = "Walmart · ${d.format(java.time.format.DateTimeFormatter.ofPattern("MMM d, yyyy"))} · $37.47, already saved",
             rows = listOf("WALMART", "GV WHL MLK 1G 3.48 N", "TIDE PODS 42CT 13.97 X", "TOTAL 37.47"),
             drafts = listOf(
                 draft(1, "GV WHL MLK 1G", "Whole Milk 1 gal", "Great Value", Category.DAIRY, Storage.FRIDGE, 3.48, MatchSource.RULES),

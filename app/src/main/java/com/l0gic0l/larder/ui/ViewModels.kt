@@ -19,7 +19,10 @@ import com.l0gic0l.larder.data.ShoppingEntity
 import com.l0gic0l.larder.data.ThemeMode
 import com.l0gic0l.larder.domain.Category
 import com.l0gic0l.larder.domain.ItemStatus
+import com.l0gic0l.larder.domain.Duplicates
 import com.l0gic0l.larder.domain.Kind
+import com.l0gic0l.larder.ui.components.asMoney
+import com.l0gic0l.larder.ui.components.long
 import com.l0gic0l.larder.domain.PriceInsights
 import com.l0gic0l.larder.domain.Prices
 import com.l0gic0l.larder.domain.Purchase
@@ -203,6 +206,8 @@ data class ScanState(
     val error: String? = null,
     val failed: Boolean = false,
     val saved: Boolean = false,
+    /** A receipt already saved (or waiting in the queue) that this one looks like. */
+    val duplicateOf: String? = null,
 ) {
     val includedSum get() = drafts.filter { it.include }.sumOf { it.price }
 }
@@ -252,12 +257,27 @@ class ScanViewModel(app: Application) : AndroidViewModel(app) {
                             subtotal = j.subtotal, tax = j.tax, total = j.total, drafts = j.drafts, error = j.error,
                             failed = j.status == ScanJob.Status.FAILED,
                         )
+                        if (j.status == ScanJob.Status.READY) checkDuplicate(j)
                         true
                     }
                 }
             }
         }
     }
+
+    private fun checkDuplicate(j: ScanJob) = viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+        val date = j.date ?: return@launch
+        val mine = Duplicates.prices(j.rows)
+        fun same(d: LocalDate?, total: Double?, rows: List<String>) = Duplicates.likelySame(date, j.total, mine, d, total, Duplicates.prices(rows))
+        val text = c.repo.receipts.onDate(date).firstOrNull { same(it.date, it.total, it.rawText.lines()) }
+            ?.let { r -> "${r.store} · ${r.date.long()}" + (r.total?.let { " · ${it.asMoney()}" } ?: "") + ", already saved" }
+            ?: c.queue.jobs.value.firstOrNull { o -> o.id != j.id && o.status == ScanJob.Status.READY && same(o.date, o.total, o.rows) }
+                ?.let { "Another scan waiting to be checked has the same lines" }
+        if (text != null) _state.update { if (it.jobId == j.id) it.copy(duplicateOf = text) else it }
+    }
+
+    /** "Keep both": the user knows best. */
+    fun dismissDuplicate() = _state.update { it.copy(duplicateOf = null) }
 
     fun update(d: DraftItem) = _state.update { s -> s.copy(drafts = s.drafts.map { if (it.key == d.key) d else it }) }
     fun toggle(d: DraftItem) = update(d.copy(include = !d.include))

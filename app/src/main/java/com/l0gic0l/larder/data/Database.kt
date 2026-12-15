@@ -92,6 +92,9 @@ interface ReceiptDao {
     @Query("SELECT * FROM receipts")
     suspend fun everything(): List<ReceiptEntity>
 
+    @Query("SELECT * FROM receipts WHERE date = :date")
+    suspend fun onDate(date: LocalDate): List<ReceiptEntity>
+
     @Insert suspend fun insert(r: ReceiptEntity): Long
     @Upsert suspend fun upsert(r: ReceiptEntity): Long
     @Delete suspend fun delete(r: ReceiptEntity)
