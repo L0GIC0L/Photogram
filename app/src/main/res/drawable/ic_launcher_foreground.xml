@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- jar body -->
+    <path android:fillColor="#FFF4E8D0"
+        android:pathData="M38,40 L70,40 Q76,40 76,47 L76,76 Q76,82 70,82 L38,82 Q32,82 32,76 L32,47 Q32,40 38,40 Z" />
+    <!-- lid -->
+    <path android:fillColor="#FFB5652F"
+        android:pathData="M36,30 L72,30 Q74,30 74,32 L74,38 Q74,40 72,40 L36,40 Q34,40 34,38 L34,32 Q34,30 36,30 Z" />
+    <!-- label -->
+    <path android:fillColor="#FF2F5D46"
+        android:pathData="M38,52 L70,52 L70,68 L38,68 Z" />
+    <!-- receipt tick -->
+    <path android:strokeColor="#FFF4E8D0" android:strokeWidth="3.5" android:strokeLineCap="round"
+        android:pathData="M46,60 L52,65 L62,55" />
+</vector>
