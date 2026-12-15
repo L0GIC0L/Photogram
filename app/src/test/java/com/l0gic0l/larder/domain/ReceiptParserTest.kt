@@ -70,4 +70,19 @@ class ReceiptParserTest {
         assertEquals(LocalDate.of(2026, 12, 24), ReceiptParser.findExpiryDate("USE BY 12/24/26"))
         assertNull(ReceiptParser.findExpiryDate("no date here"))
     }
+
+    @Test fun aCountTheCameraReadAsZeroComesFromTheLineTotal() {
+        // "6 @ 1.99" read as "0 @ 1.99": six yogurts, not none.
+        val yogurt = ReceiptParser.parse(listOf("GREEK YOGURT", "0 @ 1.99 11.94", "TOTAL 11.94")).lines.single()
+        assertEquals(6.0, yogurt.quantity, 0.0)
+        assertEquals(11.94, yogurt.price, 0.001)
+        val bananas = ReceiptParser.parse(listOf("BANANAS", "0.00 lb @ 0.59 /lb 1.18", "TOTAL 1.18")).lines.single()
+        assertEquals(2.0, bananas.quantity, 0.0)
+        // Printed under its line, or with nothing to work it out from: never zero.
+        val under = ReceiptParser.parse(listOf("GREEK YOGURT 11.94", "0 @ 1.99", "TOTAL 11.94")).lines.single()
+        assertEquals(1.0, under.quantity, 0.0)
+        ReceiptParser.parse(listOf("SPARKLING WATER", "0.00 * 0.00 47.54", "MILK 11.94", "0 @ 0.00 11.94")).lines.forEach {
+            assertEquals(it.toString(), true, it.quantity > 0)
+        }
+    }
 }

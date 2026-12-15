@@ -147,12 +147,12 @@ object ReceiptParser {
                 val last = lines.lastOrNull()
                 when {
                     pendingName != null && rowTotal != null -> {
-                        lines += ParsedLine(raw = "$pendingName $row", name = cleanName(pendingName), price = rowTotal, quantity = measure.qty)
+                        lines += ParsedLine(raw = "$pendingName $row", name = cleanName(pendingName), price = rowTotal, quantity = measure.quantityFor(rowTotal))
                         pendingName = null
                     }
                     // Printed under its item ("2 x 1.89" under a 3.78 line)...
                     last != null && (measure.fits(last.price) || (rowTotal != null && kotlin.math.abs(last.price - rowTotal) < 0.02)) ->
-                        lines[lines.lastIndex] = last.copy(quantity = measure.qty)
+                        lines[lines.lastIndex] = last.copy(quantity = measure.quantityFor(last.price))
                     // ...or above it ("2 AT 1 FOR 1.74" then the 3.48 line).
                     else -> pendingQty = measure
                 }
@@ -196,7 +196,19 @@ object ReceiptParser {
     /** A multiples or weight row: how many (or how heavy), at what unit price, and where that price ends. */
     private class Measure(val qty: Double, val unit: Double, val end: Int) {
         /** True when [lineTotal] is this many at this price (allowing for rounding on weighed items). */
-        fun fits(lineTotal: Double) = kotlin.math.abs(lineTotal - qty * unit) <= 0.03 + lineTotal * 0.02
+        fun fits(lineTotal: Double) = qty > 0 && kotlin.math.abs(lineTotal - qty * unit) <= 0.03 + lineTotal * 0.02
+
+        /**
+         * How many, for a line costing [lineTotal]. A count the camera read as 0 ("6 @ 1.99" as
+         * "0 @ 1.99") is worked out from the total; with nothing to work from, it's one.
+         */
+        fun quantityFor(lineTotal: Double): Double {
+            if (qty > 0) return qty
+            if (unit <= 0 || lineTotal <= 0) return 1.0
+            val q = lineTotal / unit
+            val whole = kotlin.math.round(q)
+            return if (whole >= 1 && kotlin.math.abs(q - whole) < 0.05) whole else kotlin.math.round(q * 1000) / 1000
+        }
     }
 
     private fun measureOf(row: String): Measure? {
