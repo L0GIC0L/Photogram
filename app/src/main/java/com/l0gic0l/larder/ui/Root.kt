@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Category
 import androidx.compose.material.icons.filled.DocumentScanner
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Kitchen
@@ -84,6 +85,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.l0gic0l.larder.MainActivity
+import com.l0gic0l.larder.Shortcut
 import com.l0gic0l.larder.RequestNotificationPermissionOnce
 import com.l0gic0l.larder.data.AppSettings
 import com.l0gic0l.larder.data.ItemEntity
@@ -91,10 +93,12 @@ import com.l0gic0l.larder.data.MatchSource
 import com.l0gic0l.larder.data.estimateExpiry
 import com.l0gic0l.larder.domain.CatalogProduct
 import com.l0gic0l.larder.domain.Category
+import com.l0gic0l.larder.domain.CookIdeas
 import com.l0gic0l.larder.domain.Kind
 import com.l0gic0l.larder.domain.Storage
 import com.l0gic0l.larder.rememberDocumentScanner
 import com.l0gic0l.larder.ui.chat.ChatScreen
+import com.l0gic0l.larder.ui.home.HomeScreen
 import com.l0gic0l.larder.ui.components.CategoryBadge
 import com.l0gic0l.larder.ui.insights.InsightsScreen
 import com.l0gic0l.larder.ui.item.EditFields
@@ -114,6 +118,7 @@ import java.net.URLEncoder
 import java.time.LocalDate
 
 enum class Tab(val label: String, val icon: ImageVector) {
+    HOME("Home", Icons.Filled.Home),
     PANTRY("Pantry", Icons.Filled.Kitchen),
     THINGS("Things", Icons.Filled.Category),
     RECEIPTS("Receipts", Icons.AutoMirrored.Filled.ReceiptLong),
@@ -125,7 +130,7 @@ enum class Tab(val label: String, val icon: ImageVector) {
 fun LarderRoot(
     main: MainViewModel, scan: ScanViewModel, settings: AppSettings, shared: MutableState<List<Uri>>,
     openQueue: MutableState<Boolean> = remember { mutableStateOf(false) },
-    shortcut: MutableState<String?> = remember { mutableStateOf(null) },
+    shortcut: MutableState<Shortcut?> = remember { mutableStateOf(null) },
 ) {
     val nav = rememberNavController()
     val showReview = {
@@ -173,12 +178,13 @@ fun LarderRoot(
     }
 
     val openChat: (String?) -> Unit = { prompt -> nav.navigate("chat?q=" + URLEncoder.encode(prompt ?: "", "UTF-8")) }
-    // Home-screen shortcuts. The shopping list one is handled by Home, which owns the tabs.
+    // Home-screen shortcuts and widget taps. Those for a tab or an item are handled by Home, which owns the tabs.
     LaunchedEffect(shortcut.value) {
-        when (shortcut.value) {
+        val s = shortcut.value ?: return@LaunchedEffect
+        when (s.action) {
             MainActivity.ACTION_SCAN -> { shortcut.value = null; scanLauncher() }
-            MainActivity.ACTION_ASK -> { shortcut.value = null; openChat(null) }
-            MainActivity.ACTION_LIST -> nav.popBackStack("home", inclusive = false)
+            MainActivity.ACTION_ASK -> { shortcut.value = null; openChat(s.prompt) }
+            else -> nav.popBackStack("home", inclusive = false)
         }
     }
 
@@ -213,9 +219,10 @@ private fun Home(
     onOpenJob: (String) -> Unit,
     onSettings: () -> Unit,
     onChat: (String?) -> Unit,
-    shortcut: MutableState<String?>,
+    shortcut: MutableState<Shortcut?>,
 ) {
-    var tab by rememberSaveable { mutableStateOf(Tab.entries.firstOrNull { it.name == settings.startTab } ?: Tab.PANTRY) }
+    val startTab = Tab.entries.firstOrNull { it.name == settings.startTab } ?: Tab.HOME
+    var tab by rememberSaveable { mutableStateOf(startTab) }
     var searching by rememberSaveable { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var editorSeed by remember { mutableStateOf<EditFields?>(null) }
@@ -229,12 +236,27 @@ private fun Home(
     val stats by main.stats.collectAsStateWithLifecycle()
     val prices by main.prices.collectAsStateWithLifecycle()
     val queue by scan.queue.collectAsStateWithLifecycle()
+    val overview by main.overview.collectAsStateWithLifecycle()
 
     if (!settings.onboarded) Welcome(main, onDone = main::setOnboarded, onSettings = { main.setOnboarded(); onSettings() })
     else RequestNotificationPermissionOnce()
     LaunchedEffect(shortcut.value) {
-        if (shortcut.value == MainActivity.ACTION_LIST) { shortcut.value = null; searching = false; tab = Tab.LIST }
+        val s = shortcut.value ?: return@LaunchedEffect
+        when (s.action) {
+            MainActivity.ACTION_LIST -> tab = Tab.LIST
+            MainActivity.ACTION_HOME -> tab = Tab.HOME
+            MainActivity.ACTION_ITEM -> {
+                val kind = active?.firstOrNull { it.id == s.itemId }?.kind
+                openItem = s.itemId
+                tab = if (kind == null || kind == Kind.FOOD) Tab.PANTRY else Tab.THINGS
+            }
+            else -> return@LaunchedEffect
+        }
+        shortcut.value = null
+        searching = false
     }
+    // Back from another tab goes to the one Larder opens on, then leaves.
+    BackHandler(enabled = !searching && tab != startTab) { tab = startTab }
 
     NavigationSuiteScaffold(
         navigationSuiteItems = {
@@ -254,7 +276,7 @@ private fun Home(
             topBar = {
                 if (searching) SearchBarTop(main, onClose = { searching = false; main.query.value = "" })
                 else TopAppBar(
-                    title = { Text(tab.label) },
+                    title = { Text(if (tab == Tab.HOME) "Larder" else tab.label) },
                     scrollBehavior = scroll,
                     actions = {
                         IconButton({ searching = true }) { Icon(Icons.Filled.Search, "Search") }
@@ -283,9 +305,7 @@ private fun Home(
                     SearchResults(main) { id -> openItem = id }
                 } else when (tab) {
                     Tab.PANTRY -> ItemsListDetail(main, openItem, onConsumed = { openItem = null }, onOpenReceipt = { jumpToReceipt = it; tab = Tab.RECEIPTS }) { sel, open ->
-                        PantryList(main, active, sel, snackbar, open, onRecipes = {
-                            onChat("Suggest 3 quick recipes that use the food expiring soonest. List which of my items each one uses.")
-                        }, onScan = onScan)
+                        PantryList(main, active, sel, snackbar, open, onRecipes = { onChat(CookIdeas.MORE_IDEAS_PROMPT) }, onScan = onScan)
                     }
                     Tab.THINGS -> ItemsListDetail(main, openItem, onConsumed = { openItem = null }, onOpenReceipt = { jumpToReceipt = it; tab = Tab.RECEIPTS }) { sel, open ->
                         ThingsList(main, active, sel, snackbar, open, onScan = onScan)
@@ -293,6 +313,16 @@ private fun Home(
                     Tab.RECEIPTS -> ReceiptsListDetail(main, receipts, jumpToReceipt, onConsumed = { jumpToReceipt = null }, onScan = onScan)
                     Tab.LIST -> ShoppingScreen(main, shopping, restock, prices)
                     Tab.INSIGHTS -> InsightsScreen(stats, hasData = !receipts.isNullOrEmpty(), prices = prices, budget = settings.monthlyBudget)
+                    Tab.HOME -> HomeScreen(
+                        overview = overview, shopping = shopping, stats = stats, budget = settings.monthlyBudget,
+                        empty = active?.isEmpty() == true && receipts?.isEmpty() == true,
+                        hasReceipts = !receipts.isNullOrEmpty(),
+                        onOpenItem = { item -> openItem = item.id; tab = if (item.kind == Kind.FOOD) Tab.PANTRY else Tab.THINGS },
+                        onGo = { tab = it },
+                        onCook = { onChat(CookIdeas.recipePrompt(it)) },
+                        onMoreIdeas = { onChat(CookIdeas.MORE_IDEAS_PROMPT) },
+                        onScan = onScan,
+                    )
                 }
                 }
             }

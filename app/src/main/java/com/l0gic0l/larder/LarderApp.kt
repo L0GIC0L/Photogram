@@ -65,6 +65,8 @@ class LarderApp : Application() {
             override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
             override fun onActivityDestroyed(a: android.app.Activity) {}
         })
+        // Home-screen widgets follow what's in stock.
+        container.scope.launch { com.l0gic0l.larder.widget.LarderWidget.follow(this@LarderApp, container.repo.items.active()) }
         // Receipts still waiting from last time (app closed or killed mid-read) carry on.
         if (container.queue.hasQueued()) runCatching { ScanWorker.start(this) }
         container.scope.launch {

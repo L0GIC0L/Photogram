@@ -36,10 +36,14 @@ import com.l0gic0l.larder.ui.theme.LarderTheme
 class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_OPEN_QUEUE = "open_queue"
-        /** Home-screen shortcuts (res/xml/shortcuts.xml). */
+        /** Home-screen shortcuts (res/xml/shortcuts.xml) and widget taps. */
         const val ACTION_SCAN = "com.l0gic0l.larder.action.SCAN"
         const val ACTION_LIST = "com.l0gic0l.larder.action.LIST"
         const val ACTION_ASK = "com.l0gic0l.larder.action.ASK"
+        const val ACTION_HOME = "com.l0gic0l.larder.action.HOME"
+        const val ACTION_ITEM = "com.l0gic0l.larder.action.ITEM"
+        const val EXTRA_ITEM = "item"
+        const val EXTRA_PROMPT = "prompt"
     }
 
     private val main: MainViewModel by viewModels()
@@ -54,8 +58,8 @@ class MainActivity : ComponentActivity() {
     /** Opened from the "receipts ready" notification. */
     private val openQueue = mutableStateOf(false)
 
-    /** Opened from a home-screen shortcut: one of the ACTION_ constants, until it's been acted on. */
-    private val shortcut = mutableStateOf<String?>(null)
+    /** Opened from a home-screen shortcut or widget, until it's been acted on. */
+    private val shortcut = mutableStateOf<Shortcut?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -87,8 +91,8 @@ class MainActivity : ComponentActivity() {
             openQueue.value = true
             com.l0gic0l.larder.data.ScanWorker.clearReadyNotice(this)
         }
-        if (intent?.action in setOf(ACTION_SCAN, ACTION_LIST, ACTION_ASK)) {
-            shortcut.value = intent?.action
+        Shortcut.from(intent)?.let {
+            shortcut.value = it
             intent?.action = null
             return
         }
@@ -100,6 +104,24 @@ class MainActivity : ComponentActivity() {
         if (uris.isNotEmpty()) {
             intent?.action = null // nor read again by a configuration change
             shared.value = uris
+        }
+    }
+}
+
+/** What a home-screen shortcut or a widget tap asked to open: one of MainActivity's ACTION_ constants. */
+data class Shortcut(val action: String, val itemId: Long? = null, val prompt: String? = null) {
+    companion object {
+        private val actions = setOf(
+            MainActivity.ACTION_SCAN, MainActivity.ACTION_LIST, MainActivity.ACTION_ASK, MainActivity.ACTION_HOME, MainActivity.ACTION_ITEM,
+        )
+
+        fun from(intent: Intent?): Shortcut? {
+            val action = intent?.action?.takeIf { it in actions } ?: return null
+            return Shortcut(
+                action,
+                itemId = intent.getLongExtra(MainActivity.EXTRA_ITEM, -1).takeIf { it >= 0 },
+                prompt = intent.getStringExtra(MainActivity.EXTRA_PROMPT),
+            )
         }
     }
 }

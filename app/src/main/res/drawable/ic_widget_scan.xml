@@ -1,0 +1,11 @@
+<!-- Scan button on the home-screen widget: scanner corners around a receipt. Tinted by the widget. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="24" android:viewportHeight="24">
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M2,2h5v2H4v3H2V2z M17,2h5v5h-2V4h-3V2z M2,17h2v3h3v2H2V17z M20,17h2v5h-5v-2h3V17z" />
+    <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+        android:pathData="M6.5,5.5h11v13h-11z M8.5,7.5v9h7v-9z" />
+    <path android:fillColor="#FFFFFFFF"
+        android:pathData="M10,9.25h4v1.5h-4z M10,11.75h4v1.5h-4z M10,14.25h2.5v1.5h-2.5z" />
+</vector>

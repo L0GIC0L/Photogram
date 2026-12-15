@@ -42,7 +42,7 @@ data class AppSettings(
     /** Spending budget for a month, in whole dollars; 0 is no budget. */
     val monthlyBudget: Int = 0,
     /** The tab Larder opens on (a [com.l0gic0l.larder.ui.Tab] name). */
-    val startTab: String = "PANTRY",
+    val startTab: String = "HOME",
     /** Put food on the shopping list when it's marked used up. */
     val autoList: Boolean = false,
     /** Remind when a return window is about to close. */
@@ -63,7 +63,7 @@ data class BackupPrefs(
     val useGpu: Boolean = false,
     val onlineBarcodes: Boolean = false,
     val monthlyBudget: Int = 0,
-    val startTab: String = "PANTRY",
+    val startTab: String = "HOME",
     val autoList: Boolean = false,
     val returnReminders: Boolean = true,
 )
@@ -115,7 +115,7 @@ class SettingsStore(private val context: Context) {
             lastBackupError = p[K.lastError] ?: "",
             scanLogs = p[K.scanLogs] ?: false,
             monthlyBudget = p[K.budget] ?: 0,
-            startTab = p[K.startTab] ?: "PANTRY",
+            startTab = p[K.startTab] ?: "HOME",
             autoList = p[K.autoList] ?: false,
             returnReminders = p[K.returns] ?: true,
         )

@@ -28,6 +28,8 @@ import com.l0gic0l.larder.ui.scan.ReviewScreen
 import com.l0gic0l.larder.ui.theme.LarderTheme
 import kotlinx.coroutines.runBlocking
 import androidx.compose.ui.test.performScrollToNode
+import androidx.glance.appwidget.compose
+import androidx.glance.appwidget.provideContent
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -121,7 +123,8 @@ abstract class ScreensBase {
     private fun shot(name: String) = compose.onRoot().captureRoboImage("build/outputs/roborazzi/$prefix-$name.png")
     private fun tap(text: String) { compose.onAllNodesWithText(text).onFirst().performClick(); compose.waitForIdle(); Thread.sleep(300); compose.waitForIdle() }
 
-    @Test fun pantry() { show(); shot("1-pantry"); tap("Boneless Chicken Breast"); shot("2-pantry-item") }
+    @Test fun home() { show(); shot("0-home") }
+    @Test fun pantry() { show(); tap("Pantry"); shot("1-pantry"); tap("Boneless Chicken Breast"); shot("2-pantry-item") }
     @Test fun things() { show(); tap("Things"); shot("3-things"); tap("18V Cordless Drill"); shot("4-things-item") }
     @Test fun receipts() { show(); tap("Receipts"); shot("5-receipts"); tap("Aldi"); shot("6-receipt-detail") }
     @Test fun listAndInsights() {
@@ -209,3 +212,65 @@ class FoldedScreens : ScreensBase() { override val prefix = "folded" }
 /** Pixel Fold inner screen, landscape: 2208 × 1840 px at 420 dpi. */
 @Config(qualifiers = "w841dp-h701dp-land-420dpi")
 class UnfoldedScreens : ScreensBase() { override val prefix = "unfolded" }
+
+/**
+ * The home-screen widget, drawn the way a launcher draws it (Glance's RemoteViews applied to real views),
+ * at a few common sizes and in light and dark.
+ */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(qualifiers = "w411dp-h797dp-port-420dpi")
+class WidgetScreens {
+    private val context: android.content.Context get() = ApplicationProvider.getApplicationContext()
+
+    private fun widget(overview: com.l0gic0l.larder.data.Overview, today: LocalDate, empty: Boolean = false) =
+        object : androidx.glance.appwidget.GlanceAppWidget() {
+            override suspend fun provideGlance(context: android.content.Context, id: androidx.glance.GlanceId) = provideContent {
+                androidx.glance.GlanceTheme { com.l0gic0l.larder.widget.WidgetContent(overview, today, empty) }
+            }
+        }
+
+    private fun draw(w: androidx.glance.appwidget.GlanceAppWidget, name: String, width: Int, height: Int) = runBlocking {
+        val size = androidx.compose.ui.unit.DpSize(androidx.compose.ui.unit.Dp(width.toFloat()), androidx.compose.ui.unit.Dp(height.toFloat()))
+        val views = w.compose(context, size = size)
+        val density = context.resources.displayMetrics.density
+        val px = (width * density).toInt() to (height * density).toInt()
+        val frame = android.widget.FrameLayout(context).apply { setBackgroundColor(0xFF5B6B7A.toInt()) }
+        frame.addView(views.apply(context, frame), android.widget.FrameLayout.LayoutParams(px.first, px.second))
+        val spec = { v: Int -> android.view.View.MeasureSpec.makeMeasureSpec(v, android.view.View.MeasureSpec.EXACTLY) }
+        frame.measure(spec(px.first), spec(px.second))
+        frame.layout(0, 0, px.first, px.second)
+        val bitmap = android.graphics.Bitmap.createBitmap(px.first, px.second, android.graphics.Bitmap.Config.ARGB_8888)
+        frame.draw(android.graphics.Canvas(bitmap))
+        bitmap.captureRoboImage("build/outputs/roborazzi/widget-$name.png")
+    }
+
+    private val today = LocalDate.now()
+    private fun food(id: Long, name: String, cat: Category, days: Long, estimated: Boolean = true) = ItemEntity(
+        id = id, name = name, category = cat, storage = Storage.FRIDGE, purchaseDate = today, expiryDate = today.plusDays(days), expiryEstimated = estimated,
+    )
+    private val stock = listOf(
+        food(1, "Whole Milk 1 gal", Category.DAIRY, 0),
+        food(2, "Boneless Chicken Breast", Category.POULTRY, 2),
+        food(3, "Bananas", Category.FRUIT, 3, estimated = false),
+        food(4, "Organic Hummus", Category.DELI, -1),
+        food(5, "Basmati Rice 2 lb", Category.GRAINS, 500),
+        food(6, "Shredded Mozzarella", Category.CHEESE, 21, estimated = false),
+    )
+
+    @Test fun sizes() {
+        val w = widget(com.l0gic0l.larder.data.Overview.of(stock, today), today)
+        draw(w, "3x2", 300, 200)
+        draw(w, "2x2", 190, 190)
+        draw(w, "4x3", 390, 300)
+        draw(w, "4x1", 390, 110)
+    }
+
+    @Test @Config(qualifiers = "w411dp-h797dp-port-night-420dpi") fun dark() {
+        draw(widget(com.l0gic0l.larder.data.Overview.of(stock, today), today), "3x2-dark", 300, 200)
+    }
+
+    @Test fun empty() {
+        draw(widget(com.l0gic0l.larder.data.Overview.of(emptyList(), today), today, empty = true), "empty", 300, 200)
+    }
+}

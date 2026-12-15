@@ -66,14 +66,33 @@ fun relativeDays(date: LocalDate, today: LocalDate = LocalDate.now()): String {
 
 /** Round tonal badge with the category emoji. */
 @Composable
-fun CategoryBadge(category: Category, size: Dp = 44.dp) {
+fun CategoryBadge(category: Category, size: Dp = 44.dp) = EmojiBadge(category.emoji, size)
+
+/** Round tonal badge with an emoji. */
+@Composable
+fun EmojiBadge(emoji: String, size: Dp = 44.dp) {
     Box(
         Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
         contentAlignment = Alignment.Center,
-    ) { Text(category.emoji, fontSize = (size.value * 0.48f).sp) }
+    ) { Text(emoji, fontSize = (size.value * 0.48f).sp) }
 }
 
-/** "3d", "Today", "Expired" chip coloured by urgency. */
+/** "3 days", "Today", "Expired": time left before [item]'s date, with "~" when the date is an estimate. */
+fun expiryLabel(item: ItemEntity, today: LocalDate = LocalDate.now()): String? {
+    val exp = item.expiryDate ?: return null
+    val days = ChronoUnit.DAYS.between(today, exp)
+    val label = when {
+        days < 0 -> "Expired"
+        days == 0L -> "Today"
+        days == 1L -> "1 day"
+        days < 60 -> "$days days"
+        days < 730 -> "${days / 30} mo"
+        else -> "${days / 365} yr"
+    }
+    return (if (item.expiryEstimated) "~" else "") + label
+}
+
+/** [expiryLabel] as a chip coloured by urgency. */
 @Composable
 fun ExpiryPill(item: ItemEntity, today: LocalDate = LocalDate.now()) {
     val exp = item.expiryDate ?: return
@@ -84,17 +103,9 @@ fun ExpiryPill(item: ItemEntity, today: LocalDate = LocalDate.now()) {
         days <= 3 -> f.soon to f.onSoon
         else -> f.fresh to f.onFresh
     }
-    val label = when {
-        days < 0 -> "Expired"
-        days == 0L -> "Today"
-        days == 1L -> "1 day"
-        days < 60 -> "$days days"
-        days < 730 -> "${days / 30} mo"
-        else -> "${days / 365} yr"
-    }
     Surface(color = bg, contentColor = fg, shape = RoundedCornerShape(50)) {
         Text(
-            (if (item.expiryEstimated) "~" else "") + label,
+            expiryLabel(item, today).orEmpty(),
             Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,

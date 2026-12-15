@@ -13,6 +13,7 @@ import com.l0gic0l.larder.data.DraftItem
 import com.l0gic0l.larder.data.ScanJob
 import com.l0gic0l.larder.data.Enricher
 import com.l0gic0l.larder.data.ItemEntity
+import com.l0gic0l.larder.data.Overview
 import com.l0gic0l.larder.data.MatchSource
 import com.l0gic0l.larder.data.ReceiptEntity
 import com.l0gic0l.larder.data.ShoppingEntity
@@ -79,6 +80,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val llmState: StateFlow<LlmState> = c.llm.state
     val download = c.models.progress().state(DownloadState.Idle)
     val aliasCount = repo.aliases.count().state(0)
+    /** For Home: food to use soon, what to cook, closing return windows. Matching ideas takes a moment, so off the main thread. */
+    val overview: StateFlow<Overview?> = repo.items.active().map<List<ItemEntity>, Overview?> { Overview.of(it, LocalDate.now()) }
+        .flowOn(Dispatchers.Default).state(null)
 
     val query = MutableStateFlow("")
     /** Null until the first search has an answer: "nothing matches" only once it's known. */

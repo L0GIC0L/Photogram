@@ -25,8 +25,8 @@ android {
         applicationId = "com.l0gic0l.larder"
         minSdk = 29
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.0.7"
+        versionCode = 9
+        versionName = "1.0.8"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
 
@@ -106,6 +106,7 @@ dependencies {
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
     implementation(libs.work.runtime)
+    implementation(libs.glance.appwidget)
     implementation(libs.androidx.documentfile)
     implementation(libs.datastore)
     implementation(libs.coil.compose)
@@ -120,6 +121,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)
     testImplementation(libs.roborazzi)
+    testImplementation(libs.glance.testing)
     testImplementation(libs.roborazzi.compose)
     testImplementation(libs.roborazzi.rule)
     testImplementation(platform(libs.compose.bom))

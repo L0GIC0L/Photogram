@@ -3,4 +3,6 @@
     <string name="shortcut_scan">Scan receipt</string>
     <string name="shortcut_list">Shopping list</string>
     <string name="shortcut_ask">Ask Larder</string>
+    <string name="widget_name">Use soon</string>
+    <string name="widget_description">Food to use soon and what to cook with it</string>
 </resources>

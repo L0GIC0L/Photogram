@@ -31,6 +31,7 @@ import com.l0gic0l.larder.domain.Category
 import com.l0gic0l.larder.domain.ItemStatus
 import com.l0gic0l.larder.domain.Storage
 import com.l0gic0l.larder.ui.insights.budgetLeft
+import com.l0gic0l.larder.widget.WidgetLinks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -232,6 +233,77 @@ class FlowsTest {
         runBlocking { app.container.settings.setStartTab("LIST") }
         ActivityScenario.launch(MainActivity::class.java).use {
             waitForText("List is empty")
+        }
+    }
+
+    @Test fun homeShowsFoodToUseSoonAndWhatToCookWithIt() {
+        runBlocking {
+            app.container.settings.setStartTab("HOME")
+            withContext(Dispatchers.IO) {
+                val today = LocalDate.now()
+                app.container.db.items().insert(
+                    ItemEntity(name = "Large Eggs", category = Category.EGGS, storage = Storage.FRIDGE, purchaseDate = today, expiryDate = today.plusDays(2)),
+                )
+                app.container.db.items().insert(
+                    ItemEntity(name = "Shredded Cheddar", category = Category.CHEESE, storage = Storage.FRIDGE, purchaseDate = today, expiryDate = today.plusDays(40)),
+                )
+            }
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            waitForText("Use soon")
+            // An idea asks Larder's AI for the recipe.
+            click("Omelette")
+            waitForText("No AI model yet")
+            clickIcon("Back")
+            // Food on Home opens, ready to mark used up.
+            click("Large Eggs", exact = true)
+            waitForText("Used up")
+        }
+    }
+
+    @Test fun backFromAnotherTabGoesToTheTabLarderOpensOn() {
+        runBlocking { app.container.settings.setStartTab("HOME") }
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            waitForText("Nothing in stock yet")
+            click("Receipts")
+            waitForText("No receipts yet")
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+            waitForText("Nothing in stock yet")
+        }
+    }
+
+    private fun eggsDueTomorrow(): Long = runBlocking {
+        withContext(Dispatchers.IO) {
+            app.container.db.items().insert(
+                ItemEntity(name = "Large Eggs", category = Category.EGGS, storage = Storage.FRIDGE, purchaseDate = LocalDate.now(), expiryDate = LocalDate.now().plusDays(1)),
+            )
+        }
+    }
+
+    @Test fun foodTappedOnTheWidgetOpensInLarder() {
+        val id = eggsDueTomorrow()
+        ActivityScenario.launch<MainActivity>(WidgetLinks.item(app, id)).use {
+            waitForText("Used up")
+        }
+    }
+
+    @Test fun aWidgetTapReachesLarderWhenItIsAlreadyOpen() {
+        val id = eggsDueTomorrow()
+        val open = Robolectric.buildActivity(MainActivity::class.java).setup()
+        try {
+            click("Receipts")
+            waitForText("No receipts yet")
+            open.newIntent(WidgetLinks.item(app, id))
+            waitForText("Used up")
+        } finally {
+            open.pause().stop().destroy()
+        }
+    }
+
+    @Test fun theWidgetOpensLarderOnHome() {
+        // Larder is set to open on the pantry (see fresh()); the widget goes to Home all the same.
+        ActivityScenario.launch<MainActivity>(WidgetLinks.home(app)).use {
+            waitForText("Nothing in stock yet")
         }
     }
 
