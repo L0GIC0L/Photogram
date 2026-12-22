@@ -1,0 +1,9 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- three ticked-off rows -->
+    <path android:fillColor="#FFF4E8D0"
+        android:pathData="M37.5,44 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 Z M37.5,54 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 Z M37.5,64 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0 Z" />
+    <path android:strokeColor="#FFF4E8D0" android:strokeWidth="3.5" android:strokeLineCap="round"
+        android:pathData="M48,44 L70,44 M48,54 L70,54 M48,64 L63,64" />
+</vector>
