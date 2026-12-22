@@ -1,6 +1,8 @@
 package com.l0gic0l.larder.ui.settings
 
 import android.app.Activity
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.ContextWrapper
 import android.content.Intent
 import android.widget.Toast
@@ -231,6 +233,20 @@ fun SettingsScreen(vm: MainViewModel, s: AppSettings, onBack: () -> Unit) {
             Text("Open on")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Tab.entries.forEach { t -> FilterChip(s.startTab == t.name, { vm.setStartTab(t) }, label = { Text(t.label) }) }
+            }
+            // Asks the launcher to place the widget; the launcher shows its own confirmation. Hidden where it can't.
+            val widgets = remember { AppWidgetManager.getInstance(ctx) }
+            if (widgets.isRequestPinAppWidgetSupported) {
+                ListItem(
+                    headlineContent = { Text("Home-screen widget") },
+                    supportingContent = { Text("Food to use soon and what to cook") },
+                    trailingContent = {
+                        OutlinedButton({ widgets.requestPinAppWidget(ComponentName(ctx, com.l0gic0l.larder.widget.LarderWidgetReceiver::class.java), null, null) }) {
+                            Text("Add")
+                        }
+                    },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surface),
+                )
             }
 
             Heading("Shopping list")

@@ -15,12 +15,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
 import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ListItem
@@ -30,15 +33,25 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.l0gic0l.larder.data.ItemEntity
 import com.l0gic0l.larder.data.Overview
 import com.l0gic0l.larder.data.ShoppingEntity
 import com.l0gic0l.larder.domain.CookIdea
+import com.l0gic0l.larder.domain.ItemStatus
+import com.l0gic0l.larder.ui.MainViewModel
 import com.l0gic0l.larder.ui.Stats
 import com.l0gic0l.larder.ui.Tab
 import com.l0gic0l.larder.ui.components.CategoryBadge
@@ -48,13 +61,19 @@ import com.l0gic0l.larder.ui.components.ExpiryPill
 import com.l0gic0l.larder.ui.components.asMoney
 import com.l0gic0l.larder.ui.components.relativeDays
 import com.l0gic0l.larder.ui.insights.budgetLeft
+import com.l0gic0l.larder.ui.pantry.SwipeRow
+import com.l0gic0l.larder.ui.pantry.UndoBar
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
 /** The dashboard: food to use soon, what to cook with it, return windows, the shopping list and this month's spending. */
 @Composable
 fun HomeScreen(
+    vm: MainViewModel,
+    undo: UndoBar,
     overview: Overview?,
+    /** Everything in stock, to find the food a cooked meal used. */
+    stock: List<ItemEntity>,
     shopping: List<ShoppingEntity>,
     stats: Stats,
     budget: Int,
@@ -81,8 +100,16 @@ fun HomeScreen(
         verticalItemSpacing = 12.dp,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "soon") { UseSoonCard(overview, onOpenItem, onGo) }
-        item(key = "cook") { CookCard(overview.ideas, onCook, onMoreIdeas) }
+        item(key = "soon") { UseSoonCard(vm, undo, overview, onOpenItem, onGo) }
+        item(key = "cook") {
+            val byId = remember(stock) { stock.associateBy { it.id } }
+            CookCard(overview.ideas, onCook, onMoreIdeas) { used ->
+                // Each one as if swiped: on the shopping list if that's switched on, and all back with Undo.
+                val food = used.mapNotNull { byId[it] }
+                food.forEach { vm.setStatus(it, ItemStatus.USED) }
+                undo.show(if (food.size == 1) "${food[0].name}: used up" else "${food.size} items used up") { food.forEach(vm::restore) }
+            }
+        }
         if (overview.returns.isNotEmpty()) item(key = "returns") { ReturnsCard(overview.returns, onOpenItem) }
         item(key = "list") { ShoppingCard(shopping.filter { !it.done }) { onGo(Tab.LIST) } }
         if (hasReceipts) item(key = "month") { MonthCard(stats, budget) { onGo(Tab.INSIGHTS) } }
@@ -90,11 +117,19 @@ fun HomeScreen(
 }
 
 @Composable
-private fun UseSoonCard(o: Overview, onOpenItem: (ItemEntity) -> Unit, onGo: (Tab) -> Unit) {
+private fun UseSoonCard(vm: MainViewModel, undo: UndoBar, o: Overview, onOpenItem: (ItemEntity) -> Unit, onGo: (Tab) -> Unit) {
     HomeCard("Use soon", count = o.useSoon.size) {
         if (o.useSoon.isEmpty()) Note("Nothing due in the next ${Overview.SOON_DAYS} days.")
         o.useSoon.take(SHOWN).forEach { item ->
-            Line(item.name, onClick = { onOpenItem(item) }, leading = { CategoryBadge(item.category, 36.dp) }, trailing = { ExpiryPill(item) })
+            // Swiped like in the pantry: right for used up, left for thrown out. Keyed, so a row's swipe stays with its food.
+            key(item.id) {
+                SwipeRow(vm, item, undo) {
+                    Line(
+                        item.name, onClick = { onOpenItem(item) }, leading = { CategoryBadge(item.category, 36.dp) }, trailing = { ExpiryPill(item) },
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    )
+                }
+            }
         }
         if (o.useSoon.size > SHOWN) TextButton({ onGo(Tab.PANTRY) }, Modifier.padding(start = 8.dp)) { Text("See all ${o.useSoon.size}") }
         if (o.pastDate > 0) {
@@ -108,7 +143,8 @@ private fun UseSoonCard(o: Overview, onOpenItem: (ItemEntity) -> Unit, onGo: (Ta
 }
 
 @Composable
-private fun CookCard(ideas: List<CookIdea>, onCook: (CookIdea) -> Unit, onMore: () -> Unit) {
+private fun CookCard(ideas: List<CookIdea>, onCook: (CookIdea) -> Unit, onMore: () -> Unit, onUsedUp: (List<Long>) -> Unit) {
+    var cooked by remember { mutableStateOf<CookIdea?>(null) }
     HomeCard("What to cook") {
         if (ideas.isEmpty()) Note("No ideas from what's in stock yet.")
         ideas.forEach { idea ->
@@ -117,6 +153,9 @@ private fun CookCard(ideas: List<CookIdea>, onCook: (CookIdea) -> Unit, onMore: 
                 supporting = idea.uses.joinToString(" · ") { it.name },
                 onClick = { onCook(idea) },
                 leading = { EmojiBadge(idea.emoji, 36.dp) },
+                trailing = {
+                    TextButton({ cooked = idea }, Modifier.semantics { contentDescription = "Cooked ${idea.name}" }) { Text("Cooked") }
+                },
             )
         }
         TextButton(onMore, Modifier.padding(start = 8.dp)) {
@@ -125,6 +164,37 @@ private fun CookCard(ideas: List<CookIdea>, onCook: (CookIdea) -> Unit, onMore: 
             Text("More ideas")
         }
     }
+    cooked?.let { idea -> CookedDialog(idea, onDismiss = { cooked = null }) { ids -> cooked = null; onUsedUp(ids) } }
+}
+
+/** After cooking: tick the food that's finished. Nothing is ticked to start with; most meals leave some eggs or cheese. */
+@Composable
+private fun CookedDialog(idea: CookIdea, onDismiss: () -> Unit, onUsedUp: (List<Long>) -> Unit) {
+    var ticked by remember(idea) { mutableStateOf(emptySet<Long>()) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(idea.name) },
+        text = {
+            Column {
+                Text("Tick what's used up.", style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(8.dp))
+                idea.uses.forEach { food ->
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .toggleable(food.id in ticked, role = Role.Checkbox) { on -> ticked = if (on) ticked + food.id else ticked - food.id }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(food.id in ticked, onCheckedChange = null)
+                        Spacer(Modifier.width(12.dp))
+                        Text(food.name, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton({ onUsedUp(ticked.toList()) }, enabled = ticked.isNotEmpty()) { Text("Used up") } },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
+    )
 }
 
 @Composable
@@ -201,10 +271,12 @@ private fun Line(
     onClick: () -> Unit,
     leading: @Composable () -> Unit,
     trailing: (@Composable () -> Unit)? = null,
+    /** Solid under a swipe, so the colour behind shows only where the row has moved away. */
+    color: Color = Color.Transparent,
 ) {
     ListItem(
         modifier = Modifier.clickable(onClick = onClick),
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        colors = ListItemDefaults.colors(containerColor = color),
         leadingContent = leading,
         headlineContent = { Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         supportingContent = supporting?.let { { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) } },

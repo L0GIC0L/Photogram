@@ -60,6 +60,7 @@ import com.l0gic0l.larder.ui.components.StatTile
 import com.l0gic0l.larder.ui.components.asMoney
 import com.l0gic0l.larder.ui.components.short
 import com.l0gic0l.larder.ui.theme.LocalFreshness
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 
@@ -72,7 +73,7 @@ fun PantryList(
     vm: MainViewModel,
     items: List<ItemEntity>?,
     selectedId: Long?,
-    snackbar: SnackbarHostState,
+    undo: UndoBar,
     onOpen: (Long) -> Unit,
     onRecipes: () -> Unit,
     onScan: () -> Unit,
@@ -127,7 +128,7 @@ fun PantryList(
             if (list.isEmpty()) return
             item(key = "h-$title") { SectionHeader(title, list.size) }
             items(list, key = { it.id }) { item ->
-                SwipeRow(vm, item, snackbar) { ItemRow(item, item.id == selectedId, onOpen) }
+                SwipeRow(vm, item, undo) { ItemRow(item, item.id == selectedId, onOpen) }
             }
         }
         section("Past its date", expired)
@@ -145,7 +146,7 @@ fun ThingsList(
     vm: MainViewModel,
     items: List<ItemEntity>?,
     selectedId: Long?,
-    snackbar: SnackbarHostState,
+    undo: UndoBar,
     onOpen: (Long) -> Unit,
     onScan: () -> Unit,
 ) {
@@ -180,7 +181,7 @@ fun ThingsList(
         }
         grouped.forEach { (cat, list) ->
             item(key = "h-${cat.name}") { SectionHeader("${cat.emoji} ${cat.label}", list.size) }
-            items(list, key = { it.id }) { item -> SwipeRow(vm, item, snackbar) { ItemRow(item, item.id == selectedId, onOpen) } }
+            items(list, key = { it.id }) { item -> SwipeRow(vm, item, undo) { ItemRow(item, item.id == selectedId, onOpen) } }
         }
     }
 }
@@ -223,10 +224,30 @@ private fun Pill(text: String) {
     }
 }
 
-/** Swipe right = used up, swipe left = thrown out / gone. Undo via snackbar. */
+/**
+ * The Undo bar. It belongs to the screen, not to the row that was swiped: that row leaves the list at
+ * once, and anything it started stops with it.
+ */
+class UndoBar(private val host: SnackbarHostState, private val scope: CoroutineScope) {
+    fun show(message: String, undo: () -> Unit) {
+        scope.launch {
+            // A newer action replaces the bar rather than queueing behind it.
+            host.currentSnackbarData?.dismiss()
+            val r = host.showSnackbar(message, actionLabel = "Undo", withDismissAction = true, duration = SnackbarDuration.Short)
+            if (r == SnackbarResult.ActionPerformed) undo()
+        }
+    }
+}
+
 @Composable
-fun SwipeRow(vm: MainViewModel, item: ItemEntity, snackbar: SnackbarHostState, content: @Composable () -> Unit) {
+fun rememberUndoBar(host: SnackbarHostState): UndoBar {
     val scope = rememberCoroutineScope()
+    return remember(host, scope) { UndoBar(host, scope) }
+}
+
+/** Swipe right = used up, swipe left = thrown out / gone, with Undo. */
+@Composable
+fun SwipeRow(vm: MainViewModel, item: ItemEntity, undo: UndoBar, content: @Composable () -> Unit) {
     val leftStatus = if (item.kind == Kind.FOOD) ItemStatus.WASTED else if (item.kind == Kind.DURABLE) ItemStatus.GONE else ItemStatus.USED
     val state = rememberSwipeToDismissBoxState()
     val f = LocalFreshness.current
@@ -235,12 +256,7 @@ fun SwipeRow(vm: MainViewModel, item: ItemEntity, snackbar: SnackbarHostState, c
         onDismiss = { value ->
             val status = if (value == SwipeToDismissBoxValue.StartToEnd) ItemStatus.USED else leftStatus
             vm.setStatus(item, status)
-            scope.launch {
-                val r = snackbar.showSnackbar(
-                    "${item.name}: ${status.label.lowercase()}", actionLabel = "Undo", withDismissAction = true, duration = SnackbarDuration.Short,
-                )
-                if (r == SnackbarResult.ActionPerformed) vm.restore(item)
-            }
+            undo.show("${item.name}: ${status.label.lowercase()}") { vm.restore(item) }
         },
         backgroundContent = {
             val dir = state.dismissDirection

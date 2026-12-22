@@ -144,10 +144,7 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) : CoroutineWo
         if (!s.autoBackup || s.backupFolder.isBlank()) return Result.success()
         runCatching { c.backupFolder.backUpNow() }.onFailure { e ->
             if (e is CancellationException) throw e
-            Notifications.show(
-                applicationContext, Notifications.BACKUP_FAILED_ID, "Weekly backup didn't work", e.message ?: "Unknown error",
-                Notifications.BACKUP_CHANNEL,
-            )
+            Notifications.backupFailed(applicationContext, e.message ?: "Unknown error")
         }
         return Result.success()
     }

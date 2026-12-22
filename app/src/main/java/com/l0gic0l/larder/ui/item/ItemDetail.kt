@@ -66,6 +66,7 @@ import com.l0gic0l.larder.ui.components.asMoney
 import com.l0gic0l.larder.ui.components.long
 import com.l0gic0l.larder.ui.components.relativeDays
 import com.l0gic0l.larder.ui.theme.LocalFreshness
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import com.l0gic0l.larder.ui.components.PriceHistoryCard
 import java.time.LocalDate
@@ -79,8 +80,10 @@ fun ItemDetailPane(
     onBack: () -> Unit,
     onOpenReceipt: (Long) -> Unit,
 ) {
-    val item by remember(itemId) { vm.item(itemId) }.collectAsState(initial = null)
-    val it = item ?: return
+    // Nothing until the first answer; then the item, or null if it was deleted after a widget or search showed it.
+    val loaded by remember(itemId) { vm.item(itemId).map { Loaded(it) } }.collectAsState(initial = null)
+    val found = loaded ?: return
+    val it = found.item ?: return Gone(showBack, onBack)
     var editing by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
@@ -192,6 +195,17 @@ fun ItemDetailPane(
             confirmButton = { TextButton({ vm.delete(it); confirmDelete = false; onBack() }) { Text("Delete") } },
             dismissButton = { TextButton({ confirmDelete = false }) { Text("Cancel") } },
         )
+    }
+}
+
+private data class Loaded(val item: ItemEntity?)
+
+@Composable
+private fun Gone(showBack: Boolean, onBack: () -> Unit) {
+    Scaffold(
+        topBar = { TopAppBar(title = {}, navigationIcon = { if (showBack) IconButton(onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } }) },
+    ) { pad ->
+        com.l0gic0l.larder.ui.components.EmptyState("🗑️", "No longer in Larder", "It was deleted.", Modifier.padding(pad))
     }
 }
 

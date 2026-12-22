@@ -5,7 +5,6 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.content.pm.PackageManager
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -86,10 +85,15 @@ object Notifications {
         context.getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(ch, backup))
     }
 
-    fun show(context: Context, id: Int, title: String, text: String, channel: String = CHANNEL) {
+    /** Tapped, it opens Settings, where the backup folder is. */
+    fun backupFailed(context: Context, message: String) =
+        show(context, BACKUP_FAILED_ID, "Weekly backup didn't work", message, BACKUP_CHANNEL, open = MainActivity.ACTION_SETTINGS)
+
+    /** [open]: where a tap goes. Reminders are about food to use soon and return windows, which Home shows. */
+    fun show(context: Context, id: Int, title: String, text: String, channel: String = CHANNEL, open: String = MainActivity.ACTION_HOME) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return
         val pi = PendingIntent.getActivity(
-            context, 0, Intent(context, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            context, 0, MainActivity.link(context, open), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = NotificationCompat.Builder(context, channel)
             .setSmallIcon(R.drawable.ic_notification)

@@ -1,5 +1,9 @@
 package com.l0gic0l.larder
 
+import android.Manifest
+import android.app.NotificationManager
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Bitmap
 import android.net.Uri
@@ -19,6 +23,8 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeRight
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.lifecycle.ViewModelProvider
@@ -30,7 +36,9 @@ import com.l0gic0l.larder.data.ReceiptEntity
 import com.l0gic0l.larder.domain.Category
 import com.l0gic0l.larder.domain.ItemStatus
 import com.l0gic0l.larder.domain.Storage
+import com.l0gic0l.larder.notify.Notifications
 import com.l0gic0l.larder.ui.insights.budgetLeft
+import com.l0gic0l.larder.widget.LarderWidgetReceiver
 import com.l0gic0l.larder.widget.WidgetLinks
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -304,6 +312,102 @@ class FlowsTest {
         // Larder is set to open on the pantry (see fresh()); the widget goes to Home all the same.
         ActivityScenario.launch<MainActivity>(WidgetLinks.home(app)).use {
             waitForText("Nothing in stock yet")
+        }
+    }
+
+    @Test fun foodSwipedInThePantryComesBackWithUndo() {
+        eggsDueTomorrow()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            waitForText("Large Eggs")
+            compose.onAllNodesWithText("Large Eggs").onFirst().performTouchInput { swipeRight() }
+            waitUntil("the eggs used up") { items().single().status == ItemStatus.USED }
+            click("Undo", exact = true)
+            waitUntil("the eggs back") { items().single().status == ItemStatus.ACTIVE }
+        }
+    }
+
+    @Test fun foodSwipedOnHomeIsUsedUpUntilUndone() {
+        runBlocking { app.container.settings.setStartTab("HOME") }
+        eggsDueTomorrow()
+        ActivityScenario.launch(MainActivity::class.java).use {
+            waitForText("Use soon")
+            compose.onAllNodesWithText("Large Eggs").onFirst().performTouchInput { swipeRight() }
+            waitUntil("the eggs used up") { items().single().status == ItemStatus.USED }
+            click("Undo", exact = true)
+            waitUntil("the eggs back") { items().single().status == ItemStatus.ACTIVE }
+        }
+    }
+
+    @Test fun cookingAnIdeaMarksWhatItFinishedUsedUp() {
+        runBlocking {
+            app.container.settings.setStartTab("HOME")
+            withContext(Dispatchers.IO) {
+                val today = LocalDate.now()
+                app.container.db.items().insert(
+                    ItemEntity(name = "Large Eggs", category = Category.EGGS, storage = Storage.FRIDGE, purchaseDate = today, expiryDate = today.plusDays(2)),
+                )
+                app.container.db.items().insert(
+                    ItemEntity(name = "Shredded Cheddar", category = Category.CHEESE, storage = Storage.FRIDGE, purchaseDate = today, expiryDate = today.plusDays(40)),
+                )
+            }
+        }
+        fun status(name: String) = items().single { it.name == name }.status
+        ActivityScenario.launch(MainActivity::class.java).use {
+            clickIcon("Cooked Omelette")
+            // Half a dozen eggs left, but the cheese is finished.
+            click("Shredded Cheddar", exact = true)
+            click("Used up", exact = true)
+            waitUntil("the cheese used up") { status("Shredded Cheddar") == ItemStatus.USED }
+            assertEquals(ItemStatus.ACTIVE, status("Large Eggs"))
+            click("Undo", exact = true)
+            waitUntil("the cheese back") { status("Shredded Cheddar") == ItemStatus.ACTIVE }
+        }
+    }
+
+    @Test fun aLinkToFoodThatHasGoneSaysSo() {
+        // The widget showed food that has since been deleted.
+        ActivityScenario.launch<MainActivity>(WidgetLinks.item(app, 4242)).use {
+            waitForText("No longer in Larder")
+            clickIcon("Back")
+            waitForText("Your pantry is empty")
+        }
+    }
+
+    @Test fun settingsAddsTheWidgetToTheHomeScreen() {
+        val widgets = AppWidgetManager.getInstance(app)
+        shadowOf(widgets).setRequestPinAppWidgetSupported(true)
+        ActivityScenario.launch(MainActivity::class.java).use {
+            clickIcon("Settings")
+            waitForText("Home-screen widget")
+            compose.onAllNodesWithText("Home-screen widget").onFirst().performScrollTo()
+            click("Add", exact = true)
+            assertTrue(widgets.getAppWidgetIds(ComponentName(app, LarderWidgetReceiver::class.java)).isNotEmpty())
+        }
+    }
+
+    /** What tapping the notification Larder just showed would open. */
+    private fun notificationTap(): Intent {
+        val shown = shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications.single()
+        val tap = shadowOf(shown.contentIntent).savedIntent
+        val reuse = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        assertEquals("reaches the open app rather than stacking another copy", reuse, tap.flags and reuse)
+        return tap
+    }
+
+    @Test fun theDailyReminderOpensHome() {
+        // Larder is set to open on the pantry (see fresh()); the reminder is about what Home shows.
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        Notifications.show(app, 1, "Use soon: 1 item", "Large Eggs")
+        ActivityScenario.launch<MainActivity>(notificationTap()).use {
+            waitForText("Nothing in stock yet")
+        }
+    }
+
+    @Test fun aFailedBackupNoticeOpensSettings() {
+        shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        Notifications.backupFailed(app, "The backup folder is gone")
+        ActivityScenario.launch<MainActivity>(notificationTap()).use {
+            waitForText("Backup folder")
         }
     }
 

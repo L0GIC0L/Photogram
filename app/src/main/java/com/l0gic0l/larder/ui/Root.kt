@@ -184,6 +184,7 @@ fun LarderRoot(
         when (s.action) {
             MainActivity.ACTION_SCAN -> { shortcut.value = null; scanLauncher() }
             MainActivity.ACTION_ASK -> { shortcut.value = null; openChat(s.prompt) }
+            MainActivity.ACTION_SETTINGS -> { shortcut.value = null; nav.navigate("settings") { launchSingleTop = true } }
             else -> nav.popBackStack("home", inclusive = false)
         }
     }
@@ -229,6 +230,7 @@ private fun Home(
     var openItem by remember { mutableStateOf<Long?>(null) }
     var jumpToReceipt by remember { mutableStateOf<Long?>(null) }
     val snackbar = remember { SnackbarHostState() }
+    val undo = com.l0gic0l.larder.ui.pantry.rememberUndoBar(snackbar)
     val active by main.active.collectAsStateWithLifecycle()
     val receipts by main.receipts.collectAsStateWithLifecycle()
     val shopping by main.shopping.collectAsStateWithLifecycle()
@@ -305,16 +307,17 @@ private fun Home(
                     SearchResults(main) { id -> openItem = id }
                 } else when (tab) {
                     Tab.PANTRY -> ItemsListDetail(main, openItem, onConsumed = { openItem = null }, onOpenReceipt = { jumpToReceipt = it; tab = Tab.RECEIPTS }) { sel, open ->
-                        PantryList(main, active, sel, snackbar, open, onRecipes = { onChat(CookIdeas.MORE_IDEAS_PROMPT) }, onScan = onScan)
+                        PantryList(main, active, sel, undo, open, onRecipes = { onChat(CookIdeas.MORE_IDEAS_PROMPT) }, onScan = onScan)
                     }
                     Tab.THINGS -> ItemsListDetail(main, openItem, onConsumed = { openItem = null }, onOpenReceipt = { jumpToReceipt = it; tab = Tab.RECEIPTS }) { sel, open ->
-                        ThingsList(main, active, sel, snackbar, open, onScan = onScan)
+                        ThingsList(main, active, sel, undo, open, onScan = onScan)
                     }
                     Tab.RECEIPTS -> ReceiptsListDetail(main, receipts, jumpToReceipt, onConsumed = { jumpToReceipt = null }, onScan = onScan)
                     Tab.LIST -> ShoppingScreen(main, shopping, restock, prices)
                     Tab.INSIGHTS -> InsightsScreen(stats, hasData = !receipts.isNullOrEmpty(), prices = prices, budget = settings.monthlyBudget)
                     Tab.HOME -> HomeScreen(
-                        overview = overview, shopping = shopping, stats = stats, budget = settings.monthlyBudget,
+                        vm = main, undo = undo,
+                        overview = overview, stock = active.orEmpty(), shopping = shopping, stats = stats, budget = settings.monthlyBudget,
                         empty = active?.isEmpty() == true && receipts?.isEmpty() == true,
                         hasReceipts = !receipts.isNullOrEmpty(),
                         onOpenItem = { item -> openItem = item.id; tab = if (item.kind == Kind.FOOD) Tab.PANTRY else Tab.THINGS },

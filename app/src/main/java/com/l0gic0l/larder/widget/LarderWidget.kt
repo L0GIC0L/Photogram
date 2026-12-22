@@ -3,7 +3,6 @@ package com.l0gic0l.larder.widget
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.util.Log
 import androidx.compose.runtime.Composable
@@ -104,11 +103,7 @@ class LarderWidgetReceiver : GlanceAppWidgetReceiver() {
 
 /** What a tap on the widget opens. Each carries its own data: Android merges links that differ only in extras. */
 object WidgetLinks {
-    private fun open(context: Context, action: String, path: String) = Intent(context, MainActivity::class.java)
-        .setAction(action)
-        .setData(Uri.parse("larder://widget/$path"))
-        // Reach the open app rather than stacking another copy of it.
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    private fun open(context: Context, action: String, path: String) = MainActivity.link(context, action).setData(Uri.parse("larder://widget/$path"))
 
     fun home(context: Context) = open(context, MainActivity.ACTION_HOME, "home")
     fun scan(context: Context) = open(context, MainActivity.ACTION_SCAN, "scan")

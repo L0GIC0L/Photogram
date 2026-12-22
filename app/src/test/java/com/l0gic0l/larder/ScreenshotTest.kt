@@ -124,6 +124,11 @@ abstract class ScreensBase {
     private fun tap(text: String) { compose.onAllNodesWithText(text).onFirst().performClick(); compose.waitForIdle(); Thread.sleep(300); compose.waitForIdle() }
 
     @Test fun home() { show(); shot("0-home") }
+    @Test fun cooked() {
+        show(); tap("Cooked")
+        // The dialog is a window of its own: capture the whole screen.
+        com.github.takahirom.roborazzi.captureScreenRoboImage("build/outputs/roborazzi/$prefix-0b-cooked.png")
+    }
     @Test fun pantry() { show(); tap("Pantry"); shot("1-pantry"); tap("Boneless Chicken Breast"); shot("2-pantry-item") }
     @Test fun things() { show(); tap("Things"); shot("3-things"); tap("18V Cordless Drill"); shot("4-things-item") }
     @Test fun receipts() { show(); tap("Receipts"); shot("5-receipts"); tap("Aldi"); shot("6-receipt-detail") }

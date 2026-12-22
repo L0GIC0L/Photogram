@@ -36,14 +36,20 @@ import com.l0gic0l.larder.ui.theme.LarderTheme
 class MainActivity : ComponentActivity() {
     companion object {
         const val EXTRA_OPEN_QUEUE = "open_queue"
-        /** Home-screen shortcuts (res/xml/shortcuts.xml) and widget taps. */
+        /** Home-screen shortcuts (res/xml/shortcuts.xml), widget taps and notifications. */
         const val ACTION_SCAN = "com.l0gic0l.larder.action.SCAN"
         const val ACTION_LIST = "com.l0gic0l.larder.action.LIST"
         const val ACTION_ASK = "com.l0gic0l.larder.action.ASK"
         const val ACTION_HOME = "com.l0gic0l.larder.action.HOME"
         const val ACTION_ITEM = "com.l0gic0l.larder.action.ITEM"
+        const val ACTION_SETTINGS = "com.l0gic0l.larder.action.SETTINGS"
         const val EXTRA_ITEM = "item"
         const val EXTRA_PROMPT = "prompt"
+
+        /** Opens Larder for one of the ACTION_ constants, reaching the open app rather than stacking another copy of it. */
+        fun link(context: android.content.Context, action: String): Intent = Intent(context, MainActivity::class.java)
+            .setAction(action)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
     }
 
     private val main: MainViewModel by viewModels()
@@ -108,11 +114,12 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** What a home-screen shortcut or a widget tap asked to open: one of MainActivity's ACTION_ constants. */
+/** What a home-screen shortcut, widget tap or notification asked to open: one of MainActivity's ACTION_ constants. */
 data class Shortcut(val action: String, val itemId: Long? = null, val prompt: String? = null) {
     companion object {
         private val actions = setOf(
             MainActivity.ACTION_SCAN, MainActivity.ACTION_LIST, MainActivity.ACTION_ASK, MainActivity.ACTION_HOME, MainActivity.ACTION_ITEM,
+            MainActivity.ACTION_SETTINGS,
         )
 
         fun from(intent: Intent?): Shortcut? {
