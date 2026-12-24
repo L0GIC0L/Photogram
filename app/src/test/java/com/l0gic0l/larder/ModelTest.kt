@@ -105,4 +105,13 @@ class ModelTest {
         assertEquals(mine, c.models.chosen())
         assertEquals(listOf(mine.fileName), c.models.dir().list()!!.toList())
     }
+
+    @Test fun anotherImportCanFollowRightAway(): Unit = runBlocking {
+        val good = model(File(app.cacheDir, "good.litertlm"), 2_000)
+        val bad = File(app.cacheDir, "photo.jpg").apply { writeText("not a model at all") }
+        repeat(300) {
+            assertEquals("round $it", ImportState.Idle, import(good))
+            assertTrue("round $it", import(bad) is ImportState.Failed)
+        }
+    }
 }
