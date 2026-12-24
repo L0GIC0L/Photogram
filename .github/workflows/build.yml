@@ -31,6 +31,9 @@ jobs:
       - name: Tests and release APK
         run: ./gradlew testDebugUnitTest assembleRelease
 
+      - name: Check that the release APK is signed
+        run: $(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)apksigner verify --print-certs app/build/outputs/apk/release/*.apk
+
       - uses: actions/upload-artifact@v6
         with:
           name: larder-apk
