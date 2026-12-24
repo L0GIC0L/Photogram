@@ -34,7 +34,7 @@ You need JDK 17 (the build's toolchain) and the Android SDK with API 37.
 ./gradlew recordRoborazziDebug --tests '*Screens*'   # screenshots, folded and unfolded
 ```
 
-A release build is signed only when a `keystore.properties` file sits in the project root, with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. That file and every keystore are git-ignored. Releases from GitHub do not use it.
+A release build is signed with the debug key, unless a `keystore.properties` file sits in the project root, with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. That file and every keystore are git-ignored. Releases from GitHub do not use it.
 
 The tests cover:
 
