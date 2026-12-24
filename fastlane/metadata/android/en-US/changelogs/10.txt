@@ -1,0 +1,1 @@
+The first release on GitHub. Swipe food on Home to mark it used up, cooked or thrown out, add the widget from the app, and Undo works again. If you have an older copy, make a backup before you uninstall it.

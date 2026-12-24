@@ -22,7 +22,7 @@ Receipts, photos and the pantry stay on the phone. Larder uses the internet in o
 
 ## Install
 
-Install the signed APK by sideloading it. Allow your browser or file manager to install unknown apps. Android installs an update over an existing copy only if both are signed with the same key. That key is not in this repository.
+Download `larder-(version).apk` from the [latest release](../../releases/latest) and open it on the phone. Allow your browser or file manager to install unknown apps. Android installs an update over an existing copy only if both are signed with the same key. That key is not in this repository.
 
 ## Build
 
@@ -34,7 +34,7 @@ You need JDK 17 (the build's toolchain) and the Android SDK with API 37.
 ./gradlew recordRoborazziDebug --tests '*Screens*'   # screenshots, folded and unfolded
 ```
 
-A release build is signed only when a `keystore.properties` file sits in the project root, with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. That file and every keystore are git-ignored.
+A release build is signed only when a `keystore.properties` file sits in the project root, with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. That file and every keystore are git-ignored. Releases from GitHub do not use it.
 
 The tests cover:
 
@@ -44,6 +44,13 @@ The tests cover:
 - the widget.
 
 `tools/fetch_stores.py` and `tools/build_catalog.py` rebuild the store catalogues from Open Food Facts.
+
+### Releasing
+
+Raise `versionCode` and `versionName` in `app/build.gradle.kts` and write what is new to
+`fastlane/metadata/android/en-US/changelogs/(versionCode).txt`. Once that is merged into `main`, the workflow Release
+tests, builds, signs and publishes it. Changes that leave the version alone release nothing. The secret `RELEASE_KEY`
+holds the signing key in Base64. Without it, or with another key than the latest release has, nothing is published.
 
 ## Licence
 
