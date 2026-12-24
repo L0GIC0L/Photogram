@@ -182,11 +182,12 @@ class ModelManager(private val context: Context, private val settings: SettingsS
 
     /** Copies the model file at [uri] into Larder and chooses it. Carries on when its screen is left. */
     fun import(uri: Uri) {
-        if (importJob?.isActive == true) return
+        if (importing.value is ImportState.Copying) return
         _importing.value = ImportState.Copying(0, 0)
         importJob = scope.launch(Dispatchers.IO) {
             val part = part(ModelCatalog.IMPORTED)
-            _importing.value = try {
+            var end: ImportState = ImportState.Idle
+            try {
                 val name = copy(uri, part)
                 lock.withLock {
                     check(part.renameTo(file(ModelCatalog.IMPORTED))) { "Couldn't save the file" }
@@ -194,14 +195,14 @@ class ModelManager(private val context: Context, private val settings: SettingsS
                     settings.setModel(ModelCatalog.IMPORTED.id)
                 }
                 settle()
-                ImportState.Idle
             } catch (c: CancellationException) {
-                _importing.value = ImportState.Idle
                 throw c
             } catch (t: Throwable) {
-                ImportState.Failed(t.message ?: "Couldn't read that file")
+                end = ImportState.Failed(t.message ?: "Couldn't read that file")
             } finally {
                 part.delete()
+                // Last of all: from here on another import may start.
+                _importing.value = end
             }
         }
     }
