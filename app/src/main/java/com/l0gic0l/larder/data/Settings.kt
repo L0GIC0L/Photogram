@@ -16,6 +16,8 @@ private val Context.dataStore by preferencesDataStore("settings")
 
 data class AppSettings(
     val modelId: String = "",
+    /** The name of the model file the user imported. */
+    val importedModel: String = "",
     val useGpu: Boolean = false,
     val useAi: Boolean = true,
     val remindDays: Int = 2,
@@ -70,6 +72,7 @@ data class BackupPrefs(
 class SettingsStore(private val context: Context) {
     private object K {
         val model = stringPreferencesKey("model")
+        val imported = stringPreferencesKey("imported_model")
         val gpu = booleanPreferencesKey("gpu")
         val ai = booleanPreferencesKey("ai")
         val remind = intPreferencesKey("remind_days")
@@ -94,6 +97,7 @@ class SettingsStore(private val context: Context) {
     val flow: Flow<AppSettings> = context.dataStore.data.map { p ->
         AppSettings(
             modelId = p[K.model] ?: "",
+            importedModel = p[K.imported] ?: "",
             useGpu = p[K.gpu] ?: false,
             useAi = p[K.ai] ?: true,
             remindDays = p[K.remind] ?: 2,
@@ -120,6 +124,7 @@ class SettingsStore(private val context: Context) {
     suspend fun current() = flow.first()
 
     suspend fun setModel(id: String) = context.dataStore.edit { it[K.model] = id }
+    suspend fun setImportedModel(name: String) = context.dataStore.edit { it[K.imported] = name }
     suspend fun setGpu(v: Boolean) = context.dataStore.edit { it[K.gpu] = v }
     suspend fun setAi(v: Boolean) = context.dataStore.edit { it[K.ai] = v }
     suspend fun setRemindDays(v: Int) = context.dataStore.edit { it[K.remind] = v }

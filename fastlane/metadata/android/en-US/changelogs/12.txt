@@ -1,0 +1,1 @@
+Fixes the AI model not being recognized after its download. A model you already downloaded is picked up without downloading it again. You can also import a .litertlm model file from this phone, in Settings under On-device AI.

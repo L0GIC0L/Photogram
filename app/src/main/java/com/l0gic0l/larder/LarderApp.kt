@@ -29,7 +29,7 @@ class AppContainer(app: Application) {
     val db = LarderDatabase.build(app)
     val repo = Repository(app, db)
     val catalog = Catalog(app, scope)
-    val models = ModelManager(app, settings)
+    val models = ModelManager(app, settings, scope)
     val llm = LlmService(app, settings, models)
     val onlineLookup = OnlineLookup(app)
     val enricher = Enricher(catalog, db.aliases(), llm) { if (settings.current().onlineBarcodes) onlineLookup else null }

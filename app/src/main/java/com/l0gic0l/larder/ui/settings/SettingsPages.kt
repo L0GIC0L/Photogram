@@ -78,6 +78,7 @@ internal class SettingsActions(
     /** Null where the launcher cannot place a widget when asked. */
     val addWidget: (() -> Unit)?,
     val pickFolder: () -> Unit,
+    val pickModel: () -> Unit,
     val setAutoBackup: (Boolean) -> Unit,
     val setScanLogs: (Boolean) -> Unit,
     val backUpNow: () -> Unit,
@@ -163,6 +164,7 @@ internal fun settingsPages(s: AppSettings, state: SettingsState, vm: MainViewMod
                         RowFrame("What it does", "Decodes receipt shorthand and answers questions about your stock. Runs offline; only the download uses the internet.", Icons.Rounded.Info)
                     }
                     ModelCatalog.options.forEach { opt -> row(opt.name, opt.blurb + " download delete model") { ModelRow(vm, opt, s) } }
+                    row(ModelCatalog.IMPORTED.name, "import pick choose file litertlm delete model ${s.importedModel}") { ImportRow(vm, s, act.pickModel) }
                     row("Test the model", "ready loaded") { TestRow(vm) }
                 },
                 group("Use") {

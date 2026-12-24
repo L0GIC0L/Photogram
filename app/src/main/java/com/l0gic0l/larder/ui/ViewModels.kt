@@ -79,6 +79,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     val shopping = repo.shopping.all().state(emptyList())
     val llmState: StateFlow<LlmState> = c.llm.state
     val download = c.models.progress().state(DownloadState.Idle)
+    val installedModels = c.models.installed
+    val importing = c.models.importing
     val aliasCount = repo.aliases.count().state(0)
     /** For Home: food to use soon, what to cook, closing return windows. Matching ideas takes a moment, so off the main thread. */
     val overview: StateFlow<Overview?> = repo.items.active().map<List<ItemEntity>, Overview?> { Overview.of(it, LocalDate.now()) }
@@ -183,9 +185,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun cancelDownload() = viewModelScope.launch { c.models.cancel() }
     fun deleteModel(opt: ModelOption) = viewModelScope.launch {
         c.llm.release(); c.models.delete(opt)
-        if (c.settings.current().modelId == opt.id) c.settings.setModel(c.models.installed().firstOrNull()?.id ?: "")
     }
-    fun isInstalled(opt: ModelOption) = c.models.isInstalled(opt)
+    fun importModel(uri: Uri) = c.models.import(uri)
+    fun cancelImport() = c.models.cancelImport()
     fun setGpu(v: Boolean) = viewModelScope.launch { c.settings.setGpu(v); c.llm.release() }
     fun setAi(v: Boolean) = viewModelScope.launch { c.settings.setAi(v) }
     fun setRemindDays(v: Int) = viewModelScope.launch { c.settings.setRemindDays(v) }
