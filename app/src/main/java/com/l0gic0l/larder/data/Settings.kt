@@ -14,16 +14,13 @@ import kotlinx.serialization.Serializable
 
 private val Context.dataStore by preferencesDataStore("settings")
 
-enum class ThemeMode(val label: String) { SYSTEM("System"), LIGHT("Light"), DARK("Dark") }
-
 data class AppSettings(
     val modelId: String = "",
     val useGpu: Boolean = false,
     val useAi: Boolean = true,
     val remindDays: Int = 2,
     val reminderHour: Int = 8,
-    val dynamicColor: Boolean = true,
-    val theme: ThemeMode = ThemeMode.SYSTEM,
+    val look: UiPrefs = UiPrefs(),
     val downloadId: Long = -1,
     val downloadModelId: String = "",
     val onboarded: Boolean = false,
@@ -66,6 +63,8 @@ data class BackupPrefs(
     val startTab: String = "HOME",
     val autoList: Boolean = false,
     val returnReminders: Boolean = true,
+    /** Everything about the look, [theme] and [dynamicColor] included; those two are for Larder 1.0, which knows no other. */
+    val look: UiPrefs? = null,
 )
 
 class SettingsStore(private val context: Context) {
@@ -75,8 +74,6 @@ class SettingsStore(private val context: Context) {
         val ai = booleanPreferencesKey("ai")
         val remind = intPreferencesKey("remind_days")
         val hour = intPreferencesKey("reminder_hour")
-        val dyn = booleanPreferencesKey("dynamic_color")
-        val theme = stringPreferencesKey("theme")
         val dl = longPreferencesKey("download_id")
         val dlModel = stringPreferencesKey("download_model")
         val onboarded = booleanPreferencesKey("onboarded")
@@ -101,8 +98,7 @@ class SettingsStore(private val context: Context) {
             useAi = p[K.ai] ?: true,
             remindDays = p[K.remind] ?: 2,
             reminderHour = p[K.hour] ?: 8,
-            dynamicColor = p[K.dyn] ?: true,
-            theme = runCatching { ThemeMode.valueOf(p[K.theme] ?: "SYSTEM") }.getOrDefault(ThemeMode.SYSTEM),
+            look = p.look(),
             downloadId = p[K.dl] ?: -1,
             downloadModelId = p[K.dlModel] ?: "",
             onboarded = p[K.onboarded] ?: false,
@@ -128,8 +124,7 @@ class SettingsStore(private val context: Context) {
     suspend fun setAi(v: Boolean) = context.dataStore.edit { it[K.ai] = v }
     suspend fun setRemindDays(v: Int) = context.dataStore.edit { it[K.remind] = v }
     suspend fun setReminderHour(v: Int) = context.dataStore.edit { it[K.hour] = v }
-    suspend fun setDynamicColor(v: Boolean) = context.dataStore.edit { it[K.dyn] = v }
-    suspend fun setTheme(v: ThemeMode) = context.dataStore.edit { it[K.theme] = v.name }
+    suspend fun changeLook(change: UiPrefs.() -> UiPrefs) = context.dataStore.edit { it.setLook(it.look().change()) }
     suspend fun setOnboarded() = context.dataStore.edit { it[K.onboarded] = true }
     suspend fun setOnlineBarcodes(v: Boolean) = context.dataStore.edit { it[K.online] = v }
     suspend fun setDownload(id: Long, modelId: String) = context.dataStore.edit { it[K.dl] = id; it[K.dlModel] = modelId }
@@ -147,15 +142,18 @@ class SettingsStore(private val context: Context) {
 
     suspend fun prefs(): BackupPrefs = current().let {
         BackupPrefs(
-            it.remindDays, it.reminderHour, it.theme.name, it.dynamicColor, it.useAi, it.useGpu, it.onlineBarcodes,
-            it.monthlyBudget, it.startTab, it.autoList, it.returnReminders,
+            it.remindDays, it.reminderHour, it.look.theme.name, it.look.dynamicColor, it.useAi, it.useGpu, it.onlineBarcodes,
+            it.monthlyBudget, it.startTab, it.autoList, it.returnReminders, it.look,
         )
     }
 
     suspend fun restorePrefs(p: BackupPrefs) = context.dataStore.edit {
-        it[K.remind] = p.remindDays; it[K.hour] = p.reminderHour; it[K.dyn] = p.dynamicColor
-        it[K.theme] = runCatching { ThemeMode.valueOf(p.theme) }.getOrDefault(ThemeMode.SYSTEM).name
+        it[K.remind] = p.remindDays; it[K.hour] = p.reminderHour
+        it.setLook(p.look ?: look(p.theme, p.dynamicColor))
         it[K.ai] = p.useAi; it[K.gpu] = p.useGpu; it[K.online] = p.onlineBarcodes
         it[K.budget] = p.monthlyBudget; it[K.startTab] = p.startTab; it[K.autoList] = p.autoList; it[K.returns] = p.returnReminders
     }
+
+    /** Puts every setting back to its default. The backup folder, the AI model and what was learned stay. */
+    suspend fun reset() = restorePrefs(BackupPrefs(look = UiPrefs()))
 }

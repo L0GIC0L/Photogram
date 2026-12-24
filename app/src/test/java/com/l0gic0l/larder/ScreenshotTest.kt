@@ -30,6 +30,7 @@ import kotlinx.coroutines.runBlocking
 import androidx.compose.ui.test.performScrollToNode
 import androidx.glance.appwidget.compose
 import androidx.glance.appwidget.provideContent
+import com.l0gic0l.larder.data.UiPrefs
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -54,7 +55,7 @@ abstract class ScreensBase {
     @Before fun seed() = runBlocking {
         val c = app.container
         c.settings.setOnboarded()
-        c.settings.setDynamicColor(false)
+        c.settings.changeLook { UiPrefs(dynamicColor = false) }
         c.settings.setMonthlyBudget(300)
         val repo = c.repo
         if (repo.items.everything().isNotEmpty()) return@runBlocking
@@ -114,7 +115,7 @@ abstract class ScreensBase {
         val scan = ScanViewModel(app)
         compose.setContent {
             val s = main.settings.collectAsStateWithLifecycle().value ?: return@setContent
-            LarderTheme(mode = s.theme, dynamic = false) { LarderRoot(main, scan, s, mutableStateOf(emptyList())) }
+            LarderTheme(s.look) { LarderRoot(main, scan, s, mutableStateOf(emptyList())) }
         }
         compose.waitForIdle()
         Thread.sleep(400); compose.waitForIdle()
@@ -144,9 +145,10 @@ abstract class ScreensBase {
     }
     @Test fun settings() {
         show(); compose.onAllNodesWithContentDescriptionFirst("Settings"); shot("9-settings")
-        compose.onNodeWithText("Monthly budget").performScrollTo(); compose.waitForIdle(); shot("9a-settings-budget")
-        compose.onNodeWithText("Look up unknown barcodes online").performScrollTo(); compose.waitForIdle(); shot("9b-settings-data")
-        compose.onNodeWithText("Detailed scan logs").performScrollTo(); compose.waitForIdle(); shot("9c-settings-backups")
+        for ((i, page) in listOf("Look", "Motion", "On-device AI", "Home and lists", "Reminders", "Backups and data").withIndex()) {
+            tap(page); shot("9${'a' + i}-settings-${page.substringBefore(' ').lowercase()}")
+            compose.onAllNodesWithContentDescriptionFirst("Back")
+        }
     }
 
     @Test fun review() {
@@ -170,7 +172,7 @@ abstract class ScreensBase {
                 draft(6, "BAG FEE", "Bag Fee", "", Category.FEE, Storage.NONE, 0.10, MatchSource.RULES, include = false),
             ),
         ))
-        compose.setContent { LarderTheme(dynamic = false) { ReviewScreen(scan, onClose = {}, onSaved = {}, onScanAnother = {}) } }
+        compose.setContent { LarderTheme(UiPrefs(dynamicColor = false)) { ReviewScreen(scan, onClose = {}, onSaved = {}, onScanAnother = {}) } }
         compose.waitForIdle()
         shot("0-review")
         compose.onAllNodes(androidx.compose.ui.test.hasScrollToNodeAction()).onFirst().performScrollToNode(androidx.compose.ui.test.hasText("Show transcript"))
@@ -191,7 +193,7 @@ abstract class ScreensBase {
             com.l0gic0l.larder.data.ScanJob("c", now, emptyList(), com.l0gic0l.larder.data.ScanJob.Status.QUEUED),
         )
         compose.setContent {
-            LarderTheme(dynamic = false) {
+            LarderTheme(UiPrefs(dynamicColor = false)) {
                 androidx.compose.foundation.layout.Column {
                     com.l0gic0l.larder.ui.scan.QueueBar(jobs) {}
                     androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.weight(1f)) {
@@ -213,6 +215,10 @@ abstract class ScreensBase {
 /** Pixel Fold outer screen: 1080 × 2092 px at 420 dpi. */
 @Config(qualifiers = "w411dp-h797dp-port-420dpi")
 class FoldedScreens : ScreensBase() { override val prefix = "folded" }
+
+/** The same in the dark theme. */
+@Config(qualifiers = "w411dp-h797dp-port-night-420dpi")
+class DarkScreens : ScreensBase() { override val prefix = "dark" }
 
 /** Pixel Fold inner screen, landscape: 2208 × 1840 px at 420 dpi. */
 @Config(qualifiers = "w841dp-h701dp-land-420dpi")

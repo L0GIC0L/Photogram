@@ -69,6 +69,7 @@ import com.l0gic0l.larder.ui.theme.LocalFreshness
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import com.l0gic0l.larder.ui.components.PriceHistoryCard
+import com.l0gic0l.larder.ui.theme.corner
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 
@@ -127,7 +128,7 @@ fun ItemDetailPane(
             }
 
             if (it.status != ItemStatus.ACTIVE) {
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest)) {
+                Card(shape = corner(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHighest)) {
                     Row(Modifier.padding(16.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Text("${it.status.label}${it.statusDate?.let { d -> " · ${d.long()}" } ?: ""}", Modifier.weight(1f))
                         TextButton({ vm.setStatus(it, ItemStatus.ACTIVE) }) { Icon(Icons.Filled.Restore, null); Spacer(Modifier.width(6.dp)); Text("Back in stock") }
@@ -159,7 +160,7 @@ fun ItemDetailPane(
             }
 
             Text("Purchase", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
-            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+            Card(shape = corner(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Fact("Bought", "${it.purchaseDate.long()} (${relativeDays(it.purchaseDate)})")
                     if (it.store.isNotBlank()) Fact("Store", it.store)
@@ -227,7 +228,7 @@ private fun ExpiryCard(item: ItemEntity, onScan: () -> Unit) {
     val today = LocalDate.now()
     val exp = item.expiryDate
     val f = LocalFreshness.current
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+    Card(shape = corner(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
         Column(Modifier.padding(16.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -259,7 +260,7 @@ private fun ExpiryCard(item: ItemEntity, onScan: () -> Unit) {
 private fun OwnershipCard(item: ItemEntity) {
     val today = LocalDate.now()
     if (item.returnBy == null && item.warrantyUntil == null) return
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
+    Card(shape = corner(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh)) {
         Column(Modifier.padding(16.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item.returnBy?.let { d ->
                 Row(verticalAlignment = Alignment.CenterVertically) {

@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,6 +38,7 @@ import java.time.YearMonth
 import com.l0gic0l.larder.domain.PriceInsights
 import com.l0gic0l.larder.ui.components.PriceChangeRow
 import com.l0gic0l.larder.ui.components.StoreComparisonRow
+import com.l0gic0l.larder.ui.theme.corner
 import java.time.format.DateTimeFormatter
 
 @Composable
@@ -58,9 +60,9 @@ fun InsightsScreen(stats: Stats, hasData: Boolean, prices: PriceInsights = Price
             val over = stats.monthSpend > budget
             Panel("Budget · ${today.format(DateTimeFormatter.ofPattern("MMMM"))}") {
                 Text("${stats.monthSpend.asMoney()} of ${budget.toDouble().asMoney()}", style = MaterialTheme.typography.headlineSmall)
-                LinearProgressIndicator(
+                LinearWavyProgressIndicator(
                     progress = { (stats.monthSpend / budget).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(10.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 )
@@ -115,7 +117,7 @@ internal fun budgetLeft(spent: Double, budget: Int, today: LocalDate): String {
 
 @Composable
 private fun Panel(title: String, content: @Composable () -> Unit) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+    Card(shape = corner(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.padding(16.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(title, style = MaterialTheme.typography.titleMedium)
             content()

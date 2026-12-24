@@ -4,20 +4,23 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
@@ -36,11 +39,11 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.ShoppingCart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -77,6 +80,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -100,6 +104,8 @@ import com.l0gic0l.larder.rememberDocumentScanner
 import com.l0gic0l.larder.ui.chat.ChatScreen
 import com.l0gic0l.larder.ui.home.HomeScreen
 import com.l0gic0l.larder.ui.components.CategoryBadge
+import com.l0gic0l.larder.ui.expressive.TabPages
+import com.l0gic0l.larder.ui.expressive.stackShape
 import com.l0gic0l.larder.ui.insights.InsightsScreen
 import com.l0gic0l.larder.ui.item.EditFields
 import com.l0gic0l.larder.ui.item.ItemDetailPane
@@ -110,7 +116,9 @@ import com.l0gic0l.larder.ui.pantry.ThingsList
 import com.l0gic0l.larder.ui.receipts.ReceiptDetailPane
 import com.l0gic0l.larder.ui.receipts.ReceiptList
 import com.l0gic0l.larder.ui.scan.ReviewScreen
-import com.l0gic0l.larder.ui.settings.SettingsScreen
+import com.l0gic0l.larder.ui.settings.LarderSettings
+import com.l0gic0l.larder.ui.settings.PAGE_AI
+import com.l0gic0l.larder.ui.settings.PAGE_BACKUPS
 import com.l0gic0l.larder.ui.shopping.ShoppingScreen
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -184,17 +192,27 @@ fun LarderRoot(
         when (s.action) {
             MainActivity.ACTION_SCAN -> { shortcut.value = null; scanLauncher() }
             MainActivity.ACTION_ASK -> { shortcut.value = null; openChat(s.prompt) }
-            MainActivity.ACTION_SETTINGS -> { shortcut.value = null; nav.navigate("settings") { launchSingleTop = true } }
+            // Only the notice of a failed backup opens Settings.
+            MainActivity.ACTION_SETTINGS -> { shortcut.value = null; nav.navigate("settings?page=$PAGE_BACKUPS") { launchSingleTop = true } }
             else -> nav.popBackStack("home", inclusive = false)
         }
     }
 
-    NavHost(nav, startDestination = "home") {
+    val slide = MaterialTheme.motionScheme.defaultSpatialSpec<IntOffset>()
+    val fade = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    NavHost(
+        nav, startDestination = "home",
+        enterTransition = { slideInHorizontally(slide) { it / 3 } + fadeIn(fade) },
+        exitTransition = { slideOutHorizontally(slide) { -it / 3 } + fadeOut(fade) },
+        popEnterTransition = { slideInHorizontally(slide) { -it / 3 } + fadeIn(fade) },
+        popExitTransition = { slideOutHorizontally(slide) { it / 3 } + fadeOut(fade) },
+    ) {
         composable("home") {
             Home(
                 main = main, settings = settings, scan = scan,
                 onScan = scanLauncher, onImport = pickFiles, onOpenJob = openJob,
                 onSettings = { nav.navigate("settings") },
+                onGetModel = { nav.navigate("settings?page=$PAGE_AI") },
                 onChat = openChat,
                 shortcut = shortcut,
             )
@@ -202,10 +220,10 @@ fun LarderRoot(
         composable("review") {
             ReviewScreen(scan, onClose = { nav.popBackStack() }, onSaved = { nav.popBackStack() }, onScanAnother = scanLauncher)
         }
-        composable("settings") { SettingsScreen(main, settings, onBack = { nav.popBackStack() }) }
+        composable("settings?page={page}") { entry -> LarderSettings(main, settings, entry.arguments?.getString("page"), onBack = { nav.popBackStack() }) }
         composable("chat?q={q}") { entry ->
             val q = entry.arguments?.getString("q")
-            ChatScreen(viewModel(), q, onBack = { nav.popBackStack() }, onOpenSettings = { nav.navigate("settings") })
+            ChatScreen(viewModel(), q, onBack = { nav.popBackStack() }, onOpenSettings = { nav.navigate("settings?page=$PAGE_AI") })
         }
     }
 }
@@ -219,6 +237,7 @@ private fun Home(
     onImport: () -> Unit,
     onOpenJob: (String) -> Unit,
     onSettings: () -> Unit,
+    onGetModel: () -> Unit,
     onChat: (String?) -> Unit,
     shortcut: MutableState<Shortcut?>,
 ) {
@@ -240,7 +259,7 @@ private fun Home(
     val queue by scan.queue.collectAsStateWithLifecycle()
     val overview by main.overview.collectAsStateWithLifecycle()
 
-    if (!settings.onboarded) Welcome(main, onDone = main::setOnboarded, onSettings = { main.setOnboarded(); onSettings() })
+    if (!settings.onboarded) Welcome(main, onDone = main::setOnboarded, onGetModel = { main.setOnboarded(); onGetModel() })
     else RequestNotificationPermissionOnce()
     LaunchedEffect(shortcut.value) {
         val s = shortcut.value ?: return@LaunchedEffect
@@ -305,14 +324,17 @@ private fun Home(
                 androidx.compose.foundation.layout.Box(Modifier.weight(1f)) {
                 if (searching) {
                     SearchResults(main) { id -> openItem = id }
-                } else when (tab) {
-                    Tab.PANTRY -> ItemsListDetail(main, openItem, onConsumed = { openItem = null }, onOpenReceipt = { jumpToReceipt = it; tab = Tab.RECEIPTS }) { sel, open ->
+                } else TabPages(tab.ordinal) { shown ->
+                    // While one page slides out for another, only the one that stays may take what is to be opened.
+                    val here = shown == tab.ordinal
+                    when (Tab.entries[shown]) {
+                    Tab.PANTRY -> ItemsListDetail(main, openItem.takeIf { here }, onConsumed = { openItem = null }, onOpenReceipt = { jumpToReceipt = it; tab = Tab.RECEIPTS }) { sel, open ->
                         PantryList(main, active, sel, undo, open, onRecipes = { onChat(CookIdeas.MORE_IDEAS_PROMPT) }, onScan = onScan)
                     }
-                    Tab.THINGS -> ItemsListDetail(main, openItem, onConsumed = { openItem = null }, onOpenReceipt = { jumpToReceipt = it; tab = Tab.RECEIPTS }) { sel, open ->
+                    Tab.THINGS -> ItemsListDetail(main, openItem.takeIf { here }, onConsumed = { openItem = null }, onOpenReceipt = { jumpToReceipt = it; tab = Tab.RECEIPTS }) { sel, open ->
                         ThingsList(main, active, sel, undo, open, onScan = onScan)
                     }
-                    Tab.RECEIPTS -> ReceiptsListDetail(main, receipts, jumpToReceipt, onConsumed = { jumpToReceipt = null }, onScan = onScan)
+                    Tab.RECEIPTS -> ReceiptsListDetail(main, receipts, jumpToReceipt.takeIf { here }, onConsumed = { jumpToReceipt = null }, onScan = onScan)
                     Tab.LIST -> ShoppingScreen(main, shopping, restock, prices)
                     Tab.INSIGHTS -> InsightsScreen(stats, hasData = !receipts.isNullOrEmpty(), prices = prices, budget = settings.monthlyBudget)
                     Tab.HOME -> HomeScreen(
@@ -326,6 +348,7 @@ private fun Home(
                         onMoreIdeas = { onChat(CookIdeas.MORE_IDEAS_PROMPT) },
                         onScan = onScan,
                     )
+                    }
                 }
                 }
             }
@@ -466,9 +489,9 @@ private fun SearchResults(main: MainViewModel, onOpen: (Long) -> Unit) {
         return
     }
     LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
-        items(results, key = { it.id }) { i ->
-            Column {
-                ItemRow(i, false, onOpen)
+        itemsIndexed(results, key = { _, i -> i.id }) { at, i ->
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 1.dp)) {
+                ItemRow(i, false, stackShape(at, results.size), onOpen)
                 if (i.status != com.l0gic0l.larder.domain.ItemStatus.ACTIVE)
                     Text(i.status.label, Modifier.padding(start = 88.dp), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
@@ -557,7 +580,7 @@ private fun AddSheet(main: MainViewModel, onDismiss: () -> Unit, onScanReceipt: 
                 leadingContent = { Icon(Icons.Filled.QrCodeScanner, null) },
                 headlineContent = { Text("Scan a barcode") },
                 supportingContent = { Text(if (looking) "Looking it up on Open Food Facts…" else "Checks the offline catalogues first") },
-                trailingContent = if (looking) ({ CircularProgressIndicator(Modifier.size(24.dp), strokeWidth = 2.dp) }) else null,
+                trailingContent = if (looking) ({ LoadingIndicator(Modifier.size(28.dp)) }) else null,
             )
             ListItem(
                 modifier = Modifier.clickable {
@@ -586,7 +609,7 @@ private fun AddSheet(main: MainViewModel, onDismiss: () -> Unit, onScanReceipt: 
 }
 
 @Composable
-private fun Welcome(main: MainViewModel, onDone: () -> Unit, onSettings: () -> Unit) {
+private fun Welcome(main: MainViewModel, onDone: () -> Unit, onGetModel: () -> Unit) {
     AlertDialog(
         onDismissRequest = {},
         icon = { Text("🫙", style = MaterialTheme.typography.displaySmall) },
@@ -599,7 +622,7 @@ private fun Welcome(main: MainViewModel, onDone: () -> Unit, onSettings: () -> U
                 Text("• For receipt shorthand, get the AI model (2.6 GB, once, on Wi-Fi).")
             }
         },
-        confirmButton = { TextButton(onSettings) { Text("Get the AI model") } },
+        confirmButton = { TextButton(onGetModel) { Text("Get the AI model") } },
         dismissButton = { TextButton(onDone) { Text("Later") } },
     )
 }

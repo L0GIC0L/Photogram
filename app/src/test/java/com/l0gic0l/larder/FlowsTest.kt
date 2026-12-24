@@ -38,6 +38,7 @@ import com.l0gic0l.larder.domain.ItemStatus
 import com.l0gic0l.larder.domain.Storage
 import com.l0gic0l.larder.notify.Notifications
 import com.l0gic0l.larder.ui.insights.budgetLeft
+import com.l0gic0l.larder.ui.motion.AnimationSpeed
 import com.l0gic0l.larder.widget.LarderWidgetReceiver
 import com.l0gic0l.larder.widget.WidgetLinks
 import kotlinx.coroutines.Dispatchers
@@ -56,11 +57,18 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import java.io.File
 import java.time.LocalDate
+import org.junit.AfterClass
+import org.junit.BeforeClass
 
 /** The app's main journeys, driven through the real activity and screens. */
 @RunWith(RobolectricTestRunner::class)
 @Config(qualifiers = "w411dp-h797dp-port-420dpi")
 class FlowsTest {
+    private companion object {
+        @JvmStatic @BeforeClass fun usualClock() { AnimationSpeed.inWindow = false }
+        @JvmStatic @AfterClass fun ownClock() { AnimationSpeed.inWindow = true }
+    }
+
     @get:Rule val compose = createEmptyComposeRule()
     private val app get() = ApplicationProvider.getApplicationContext<LarderApp>()
 
@@ -196,6 +204,7 @@ class FlowsTest {
     @Test fun onlineLookupSwitchIsSaved() {
         ActivityScenario.launch(MainActivity::class.java).use {
             clickIcon("Settings")
+            click("Home and lists")
             waitForText("Look up unknown barcodes online")
             compose.onAllNodesWithText("Look up unknown barcodes online", substring = true).onFirst().performScrollTo()
             compose.waitForIdle()
@@ -216,6 +225,7 @@ class FlowsTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
                 clickIcon("Settings")
+                click("Backups and data")
                 waitForText("Back up now")
                 compose.onAllNodesWithText("Back up now").onFirst().performScrollTo()
                 click("Back up now")
@@ -378,6 +388,7 @@ class FlowsTest {
         shadowOf(widgets).setRequestPinAppWidgetSupported(true)
         ActivityScenario.launch(MainActivity::class.java).use {
             clickIcon("Settings")
+            click("Home and lists")
             waitForText("Home-screen widget")
             compose.onAllNodesWithText("Home-screen widget").onFirst().performScrollTo()
             click("Add", exact = true)
@@ -449,7 +460,10 @@ class FlowsTest {
         }
         ActivityScenario.launch(MainActivity::class.java).use {
             clickIcon("Settings")
+            click("Home and lists")
             waitForText("$400.00 · tracked in Insights")
+            clickIcon("Back")
+            waitForText("Search settings")
             clickIcon("Back")
             click("Insights")
             waitForText("$112.00 of $400.00")

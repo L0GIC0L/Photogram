@@ -17,7 +17,7 @@ import com.l0gic0l.larder.data.Overview
 import com.l0gic0l.larder.data.MatchSource
 import com.l0gic0l.larder.data.ReceiptEntity
 import com.l0gic0l.larder.data.ShoppingEntity
-import com.l0gic0l.larder.data.ThemeMode
+import com.l0gic0l.larder.data.UiPrefs
 import com.l0gic0l.larder.domain.Category
 import com.l0gic0l.larder.domain.ItemStatus
 import com.l0gic0l.larder.domain.Duplicates
@@ -190,8 +190,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setAi(v: Boolean) = viewModelScope.launch { c.settings.setAi(v) }
     fun setRemindDays(v: Int) = viewModelScope.launch { c.settings.setRemindDays(v) }
     fun setReminderHour(v: Int) = viewModelScope.launch { c.settings.setReminderHour(v); ExpiryWorker.schedule(getApplication(), v) }
-    fun setTheme(v: ThemeMode) = viewModelScope.launch { c.settings.setTheme(v) }
-    fun setDynamic(v: Boolean) = viewModelScope.launch { c.settings.setDynamicColor(v) }
+    fun changeLook(change: UiPrefs.() -> UiPrefs) = viewModelScope.launch { c.settings.changeLook(change) }
+    fun resetSettings() = viewModelScope.launch {
+        c.settings.reset()
+        c.llm.release()
+        ExpiryWorker.schedule(getApplication(), c.settings.current().reminderHour)
+    }
     fun setMonthlyBudget(v: Int) = viewModelScope.launch { c.settings.setMonthlyBudget(v) }
     fun setStartTab(v: Tab) = viewModelScope.launch { c.settings.setStartTab(v.name) }
     fun setAutoList(v: Boolean) = viewModelScope.launch { c.settings.setAutoList(v) }
