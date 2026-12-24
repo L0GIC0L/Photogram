@@ -12,6 +12,7 @@ An Android receipt scanner and pantry tracker. It reads grocery receipts on the 
 - **Price history.** Compare prices between stores and set a monthly budget.
 - **Reminders.** A daily list of food to use soon, plus warnings before return windows close.
 - **Backups.** A weekly backup goes to a folder you choose; one that Syncthing syncs works well. You can restore from that folder or from a single file, and export everything as CSV.
+- **Look and motion.** Colors come from the wallpaper (Material You), or from Larder's own bottle green, ten other accents or any hue. Theme, pure black, four palettes, contrast, corners and springy motion can be set too, and Settings has a search.
 
 ## Privacy
 
@@ -31,7 +32,7 @@ You need JDK 17 (the build's toolchain) and the Android SDK with API 37.
 ```sh
 ./gradlew assembleDebug        # app/build/outputs/apk/debug/
 ./gradlew testDebugUnitTest    # unit and Robolectric tests
-./gradlew recordRoborazziDebug --tests '*Screens*'   # screenshots, folded and unfolded
+./gradlew recordRoborazziDebug --tests '*Screens*' --tests '*SettingsTest*'   # screenshots: folded, unfolded, dark and settings
 ```
 
 A release build is signed with the debug key, unless a `keystore.properties` file sits in the project root, with `storeFile`, `storePassword`, `keyAlias` and `keyPassword`. That file and every keystore are git-ignored. Releases from GitHub do not use it.
@@ -41,7 +42,8 @@ The tests cover:
 - the receipt reader, against real receipt layouts;
 - the main journeys, driven through the real screens;
 - backups and restores;
-- the widget.
+- the widget;
+- the settings, and readable text in every accent, palette and contrast.
 
 `tools/fetch_stores.py` and `tools/build_catalog.py` rebuild the store catalogues from Open Food Facts.
 

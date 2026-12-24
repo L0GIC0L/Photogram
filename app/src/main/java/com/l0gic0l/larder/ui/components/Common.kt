@@ -11,18 +11,18 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.sp
 import com.l0gic0l.larder.data.ItemEntity
 import com.l0gic0l.larder.domain.Category
 import com.l0gic0l.larder.ui.theme.LocalFreshness
+import com.l0gic0l.larder.ui.theme.corner
 import java.text.NumberFormat
 import java.time.Instant
 import java.time.LocalDate
@@ -64,15 +65,15 @@ fun relativeDays(date: LocalDate, today: LocalDate = LocalDate.now()): String {
     }
 }
 
-/** Round tonal badge with the category emoji. */
+/** Tonal badge with the category emoji. */
 @Composable
 fun CategoryBadge(category: Category, size: Dp = 44.dp) = EmojiBadge(category.emoji, size)
 
-/** Round tonal badge with an emoji. */
+/** An emoji on one of Material's expressive shapes. */
 @Composable
 fun EmojiBadge(emoji: String, size: Dp = 44.dp) {
     Box(
-        Modifier.size(size).clip(CircleShape).background(MaterialTheme.colorScheme.secondaryContainer),
+        Modifier.size(size).background(MaterialTheme.colorScheme.secondaryContainer, MaterialShapes.Cookie9Sided.toShape()),
         contentAlignment = Alignment.Center,
     ) { Text(emoji, fontSize = (size.value * 0.48f).sp) }
 }
@@ -103,7 +104,7 @@ fun ExpiryPill(item: ItemEntity, today: LocalDate = LocalDate.now()) {
         days <= 3 -> f.soon to f.onSoon
         else -> f.fresh to f.onFresh
     }
-    Surface(color = bg, contentColor = fg, shape = RoundedCornerShape(50)) {
+    Surface(color = bg, contentColor = fg, shape = CircleShape) {
         Text(
             expiryLabel(item, today).orEmpty(),
             Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
@@ -115,7 +116,7 @@ fun ExpiryPill(item: ItemEntity, today: LocalDate = LocalDate.now()) {
 
 @Composable
 fun SectionHeader(text: String, count: Int? = null, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(modifier.fillMaxWidth().padding(start = 32.dp, end = 32.dp, top = 18.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
         if (count != null) {
             Spacer(Modifier.padding(4.dp))
@@ -128,7 +129,7 @@ fun SectionHeader(text: String, count: Int? = null, modifier: Modifier = Modifie
 fun StatTile(label: String, value: String, modifier: Modifier = Modifier, emphasis: Boolean = false) {
     Surface(
         modifier = modifier,
-        shape = MaterialTheme.shapes.large,
+        shape = corner(24.dp),
         color = if (emphasis) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
     ) {
         Column(Modifier.padding(16.dp)) {
@@ -145,8 +146,8 @@ fun EmptyState(emoji: String, title: String, body: String, modifier: Modifier = 
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Text(emoji, fontSize = 56.sp)
-        Spacer(Modifier.height(12.dp))
+        EmojiBadge(emoji, 112.dp)
+        Spacer(Modifier.height(20.dp))
         Text(title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
         Spacer(Modifier.height(6.dp))
         Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)

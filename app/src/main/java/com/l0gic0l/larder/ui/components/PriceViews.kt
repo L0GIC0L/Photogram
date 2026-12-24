@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import com.l0gic0l.larder.domain.PriceChange
 import com.l0gic0l.larder.domain.Purchase
 import com.l0gic0l.larder.domain.StoreComparison
+import com.l0gic0l.larder.ui.theme.corner
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -60,7 +61,7 @@ fun StoreComparisonRow(c: StoreComparison) {
 /** Past purchases of the same thing, newest first, with the change from one to the next. */
 @Composable
 fun PriceHistoryCard(history: List<Purchase>) {
-    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
+    Card(shape = corner(24.dp), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val shown = history.take(8)
             shown.forEachIndexed { i, p ->

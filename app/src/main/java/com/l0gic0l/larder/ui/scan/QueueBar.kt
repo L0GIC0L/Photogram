@@ -10,7 +10,6 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -23,8 +22,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.clickable
+import androidx.compose.material3.LoadingIndicator
 import coil3.compose.AsyncImage
 import com.l0gic0l.larder.data.ScanJob
+import com.l0gic0l.larder.ui.theme.corner
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -36,6 +37,7 @@ fun QueueBar(jobs: List<ScanJob>, onOpen: (String) -> Unit) {
     if (jobs.isEmpty()) return
     Card(
         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp),
+        shape = corner(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
     ) {
         Column(Modifier.padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(0.dp)) {
@@ -71,7 +73,7 @@ private fun JobRow(j: ScanJob, all: List<ScanJob>, onOpen: (String) -> Unit) {
         supportingContent = { Text(status, maxLines = 1) },
         trailingContent = {
             when (j.status) {
-                ScanJob.Status.QUEUED, ScanJob.Status.WORKING -> CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                ScanJob.Status.QUEUED, ScanJob.Status.WORKING -> LoadingIndicator(Modifier.size(28.dp))
                 ScanJob.Status.FAILED -> Icon(Icons.Filled.ErrorOutline, null, tint = MaterialTheme.colorScheme.error)
                 ScanJob.Status.READY -> Icon(Icons.Filled.ChevronRight, null)
             }

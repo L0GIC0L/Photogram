@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.createLifecycleAwareWindowRecomposer
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions
@@ -31,6 +32,7 @@ import com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult
 import com.l0gic0l.larder.ui.LarderRoot
 import com.l0gic0l.larder.ui.MainViewModel
 import com.l0gic0l.larder.ui.ScanViewModel
+import com.l0gic0l.larder.ui.motion.AnimationSpeed
 import com.l0gic0l.larder.ui.theme.LarderTheme
 
 class MainActivity : ComponentActivity() {
@@ -74,16 +76,23 @@ class MainActivity : ComponentActivity() {
         // original intent again: that share was already read the first time.
         if (savedInstanceState == null) handleShare(intent)
         crashReport.value = runCatching { CrashLog.pending(this) }.getOrNull()
-        setContent {
+        AnimationSpeed.refresh(this)
+        // The same recomposer setContent would make, except that animations run at the app's own speed.
+        setContent(parent = if (AnimationSpeed.inWindow) window.decorView.createLifecycleAwareWindowRecomposer(AnimationSpeed, lifecycle) else null) {
             val settings by main.settings.collectAsStateWithLifecycle()
             val s = settings ?: return@setContent
-            LarderTheme(mode = s.theme, dynamic = s.dynamicColor) {
+            LarderTheme(s.look) {
                 LarderRoot(main = main, scan = scan, settings = s, shared = shared, openQueue = openQueue, shortcut = shortcut)
                 crashReport.value?.let { report ->
                     CrashDialog(report) { CrashLog.clear(this); crashReport.value = null }
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        AnimationSpeed.refresh(this)
     }
 
     override fun onNewIntent(intent: Intent) {

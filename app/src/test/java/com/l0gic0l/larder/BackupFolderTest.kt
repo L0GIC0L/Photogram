@@ -46,7 +46,7 @@ class BackupFolderTest {
 
     @After fun tearDown(): Unit = runBlocking {
         c.settings.setBackupFolder("")
-        c.settings.setTheme(ThemeMode.SYSTEM)
+        c.settings.changeLook { copy(theme = ThemeMode.SYSTEM) }
         c.settings.setRemindDays(2)
         c.settings.setMonthlyBudget(0)
         c.settings.setAutoList(false)
@@ -124,12 +124,12 @@ class BackupFolderTest {
     }
 
     @Test fun aRestoreBringsBackTheSettingsToo(): Unit = runBlocking {
-        c.settings.setTheme(ThemeMode.DARK)
+        c.settings.changeLook { copy(theme = ThemeMode.DARK) }
         c.settings.setRemindDays(5)
         c.settings.setMonthlyBudget(450)
         c.settings.setAutoList(true)
         val e = c.backupFolder.backUpNow()
-        c.settings.setTheme(ThemeMode.LIGHT)
+        c.settings.changeLook { copy(theme = ThemeMode.LIGHT) }
         c.settings.setRemindDays(1)
         c.settings.setMonthlyBudget(0)
         c.settings.setAutoList(false)
@@ -141,7 +141,7 @@ class BackupFolderTest {
         try {
             Backup(app, db, c.settings).finishRestore(keep = emptySet())
             val s = c.settings.current()
-            assertEquals(ThemeMode.DARK, s.theme)
+            assertEquals(ThemeMode.DARK, s.look.theme)
             assertEquals(5, s.remindDays)
             assertEquals(450, s.monthlyBudget)
             assertEquals(true, s.autoList)

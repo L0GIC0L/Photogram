@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -68,12 +69,15 @@ import coil3.compose.AsyncImage
 import com.l0gic0l.larder.data.ReceiptSummary
 import com.l0gic0l.larder.ui.MainViewModel
 import com.l0gic0l.larder.ui.components.CategoryBadge
+import com.l0gic0l.larder.ui.components.EmojiBadge
 import com.l0gic0l.larder.ui.components.EmptyState
 import com.l0gic0l.larder.ui.components.ExpiryPill
 import com.l0gic0l.larder.ui.components.SectionHeader
 import com.l0gic0l.larder.ui.components.asMoney
 import com.l0gic0l.larder.ui.components.long
+import com.l0gic0l.larder.ui.expressive.stackShape
 import com.l0gic0l.larder.ui.theme.Mono
+import com.l0gic0l.larder.ui.theme.corner
 import java.io.File
 import java.time.format.DateTimeFormatter
 
@@ -97,22 +101,22 @@ fun ReceiptList(
                 SectionHeader(month, null)
                 Text(
                     list.sumOf { it.total ?: 0.0 }.asMoney() + " across ${list.size} receipt${if (list.size > 1) "s" else ""}",
-                    Modifier.padding(horizontal = 20.dp), style = MaterialTheme.typography.bodySmall,
+                    Modifier.padding(start = 32.dp, end = 32.dp, bottom = 8.dp), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            items(list, key = { it.id }) { r ->
+            itemsIndexed(list, key = { _, r -> r.id }) { i, r ->
                 ListItem(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp).clip(MaterialTheme.shapes.large).clickable { onOpen(r.id) },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp).clip(stackShape(i, list.size)).clickable { onOpen(r.id) },
                     colors = ListItemDefaults.colors(
-                        containerColor = if (r.id == selectedId) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+                        containerColor = if (r.id == selectedId) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
                     ),
                     leadingContent = {
                         val img = r.imagePaths.split('|').firstOrNull { it.isNotBlank() }
                         if (img != null) AsyncImage(
                             model = File(img), contentDescription = null, contentScale = ContentScale.Crop,
                             modifier = Modifier.size(48.dp).clip(MaterialTheme.shapes.small),
-                        ) else Text("🧾")
+                        ) else EmojiBadge("🧾", 48.dp)
                     },
                     headlineContent = { Text(r.store, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     supportingContent = { Text("${r.date.long()} · ${r.itemCount} items") },
@@ -168,9 +172,10 @@ fun ReceiptDetailPane(
                 }
             }
             item { SectionHeader("Items", items.size) }
-            items(items, key = { it.id }) { i ->
+            itemsIndexed(items, key = { _, i -> i.id }) { at, i ->
                 ListItem(
-                    modifier = Modifier.clickable { onOpenItem(i.id) },
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 1.dp).clip(stackShape(at, items.size)).clickable { onOpenItem(i.id) },
+                    colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
                     leadingContent = { CategoryBadge(i.category, 36.dp) },
                     headlineContent = { Text(i.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                     supportingContent = { Text(i.rawName.ifBlank { i.category.label }, style = Mono) },
@@ -240,6 +245,7 @@ fun TranscriptCard(text: String, open: Boolean, onToggle: () -> Unit) {
     val clipboard = LocalClipboardManager.current
     Card(
         Modifier.fillMaxWidth().padding(16.dp),
+        shape = corner(24.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
     ) {
         Column(Modifier.padding(12.dp)) {

@@ -1,6 +1,7 @@
 package com.l0gic0l.larder.ui.home
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -25,7 +26,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -61,8 +63,10 @@ import com.l0gic0l.larder.ui.components.ExpiryPill
 import com.l0gic0l.larder.ui.components.asMoney
 import com.l0gic0l.larder.ui.components.relativeDays
 import com.l0gic0l.larder.ui.insights.budgetLeft
+import com.l0gic0l.larder.ui.motion.pressScale
 import com.l0gic0l.larder.ui.pantry.SwipeRow
 import com.l0gic0l.larder.ui.pantry.UndoBar
+import com.l0gic0l.larder.ui.theme.corner
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 
@@ -123,10 +127,10 @@ private fun UseSoonCard(vm: MainViewModel, undo: UndoBar, o: Overview, onOpenIte
         o.useSoon.take(SHOWN).forEach { item ->
             // Swiped like in the pantry: right for used up, left for thrown out. Keyed, so a row's swipe stays with its food.
             key(item.id) {
-                SwipeRow(vm, item, undo) {
+                SwipeRow(vm, item, undo, RectangleShape) {
                     Line(
                         item.name, onClick = { onOpenItem(item) }, leading = { CategoryBadge(item.category, 36.dp) }, trailing = { ExpiryPill(item) },
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        color = MaterialTheme.colorScheme.surfaceContainer,
                     )
                 }
             }
@@ -229,9 +233,9 @@ private fun MonthCard(stats: Stats, budget: Int, onClick: () -> Unit) {
             Text(stats.monthSpend.asMoney(), style = MaterialTheme.typography.headlineSmall)
             if (budget > 0) {
                 val over = stats.monthSpend > budget
-                LinearProgressIndicator(
+                LinearWavyProgressIndicator(
                     progress = { (stats.monthSpend / budget).toFloat().coerceIn(0f, 1f) },
-                    modifier = Modifier.fillMaxWidth().height(8.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     color = if (over) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                 )
@@ -251,7 +255,7 @@ private const val SHOWN = 5
 
 @Composable
 private fun HomeCard(title: String, count: Int = 0, onClick: (() -> Unit)? = null, content: @Composable ColumnScope.() -> Unit) {
-    val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
+    val colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainer)
     val body: @Composable ColumnScope.() -> Unit = {
         Column(Modifier.fillMaxWidth().padding(vertical = 12.dp)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -261,7 +265,10 @@ private fun HomeCard(title: String, count: Int = 0, onClick: (() -> Unit)? = nul
             content()
         }
     }
-    if (onClick != null) Card(onClick = onClick, colors = colors, content = body) else Card(colors = colors, content = body)
+    if (onClick != null) {
+        val interaction = remember { MutableInteractionSource() }
+        Card(onClick = onClick, modifier = Modifier.pressScale(interaction, to = 0.97f), shape = corner(24.dp), colors = colors, interactionSource = interaction, content = body)
+    } else Card(shape = corner(24.dp), colors = colors, content = body)
 }
 
 @Composable

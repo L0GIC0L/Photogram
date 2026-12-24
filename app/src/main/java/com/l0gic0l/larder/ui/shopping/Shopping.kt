@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -19,6 +20,7 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SuggestionChip
@@ -31,6 +33,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextDecoration
@@ -44,6 +48,7 @@ import com.l0gic0l.larder.ui.MainViewModel
 import com.l0gic0l.larder.ui.components.unitLabel
 import com.l0gic0l.larder.ui.components.EmptyState
 import com.l0gic0l.larder.ui.components.SectionHeader
+import com.l0gic0l.larder.ui.expressive.stackShape
 
 @Composable
 fun ShoppingScreen(vm: MainViewModel, list: List<ShoppingEntity>, restock: List<ItemEntity>, prices: PriceInsights = PriceInsights()) {
@@ -75,7 +80,7 @@ fun ShoppingScreen(vm: MainViewModel, list: List<ShoppingEntity>, restock: List<
             val grouped = open.groupBy { it.category }.toSortedMap(compareBy { it.ordinal })
             grouped.forEach { (cat, l) ->
                 item(key = "h-${cat.name}") { SectionHeader("${cat.emoji} ${cat.label}", l.size) }
-                items(l, key = { it.id }) { s -> ShopRow(vm, s, prices.cheapestFor(s.name)) }
+                itemsIndexed(l, key = { _, s -> s.id }) { i, s -> ShopRow(vm, s, stackShape(i, l.size), Modifier.animateItem(), prices.cheapestFor(s.name)) }
             }
         }
         if (done.isNotEmpty()) {
@@ -85,15 +90,16 @@ fun ShoppingScreen(vm: MainViewModel, list: List<ShoppingEntity>, restock: List<
                     TextButton(vm::clearDone, Modifier.padding(end = 12.dp)) { Text("Clear") }
                 }
             }
-            items(done, key = { it.id }) { s -> ShopRow(vm, s) }
+            itemsIndexed(done, key = { _, s -> s.id }) { i, s -> ShopRow(vm, s, stackShape(i, done.size), Modifier.animateItem()) }
         }
     }
 }
 
 @Composable
-private fun ShopRow(vm: MainViewModel, s: ShoppingEntity, cheapest: StoreComparison? = null) {
+private fun ShopRow(vm: MainViewModel, s: ShoppingEntity, shape: Shape, modifier: Modifier, cheapest: StoreComparison? = null) {
     ListItem(
-        modifier = Modifier.clickable { vm.toggleShopping(s) },
+        modifier = modifier.padding(horizontal = 16.dp, vertical = 1.dp).clip(shape).clickable { vm.toggleShopping(s) },
+        colors = ListItemDefaults.colors(containerColor = MaterialTheme.colorScheme.surfaceContainer),
         leadingContent = { Checkbox(s.done, { vm.toggleShopping(s) }) },
         headlineContent = {
             Text(

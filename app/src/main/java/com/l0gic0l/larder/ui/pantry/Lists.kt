@@ -7,14 +7,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.CheckCircle
@@ -44,6 +44,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.l0gic0l.larder.data.ItemEntity
@@ -59,6 +60,7 @@ import com.l0gic0l.larder.ui.components.SectionHeader
 import com.l0gic0l.larder.ui.components.StatTile
 import com.l0gic0l.larder.ui.components.asMoney
 import com.l0gic0l.larder.ui.components.short
+import com.l0gic0l.larder.ui.expressive.stackShape
 import com.l0gic0l.larder.ui.theme.LocalFreshness
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -127,9 +129,7 @@ fun PantryList(
         fun section(title: String, list: List<ItemEntity>) {
             if (list.isEmpty()) return
             item(key = "h-$title") { SectionHeader(title, list.size) }
-            items(list, key = { it.id }) { item ->
-                SwipeRow(vm, item, undo) { ItemRow(item, item.id == selectedId, onOpen) }
-            }
+            stack(vm, list, selectedId, undo, onOpen)
         }
         section("Past its date", expired)
         section("Use soon", soon)
@@ -181,13 +181,22 @@ fun ThingsList(
         }
         grouped.forEach { (cat, list) ->
             item(key = "h-${cat.name}") { SectionHeader("${cat.emoji} ${cat.label}", list.size) }
-            items(list, key = { it.id }) { item -> SwipeRow(vm, item, undo) { ItemRow(item, item.id == selectedId, onOpen) } }
+            stack(vm, list, selectedId, undo, onOpen)
         }
     }
 }
 
+/** Items in a stack of cards, each to swipe on its own. */
+private fun LazyListScope.stack(vm: MainViewModel, list: List<ItemEntity>, selectedId: Long?, undo: UndoBar, onOpen: (Long) -> Unit) =
+    itemsIndexed(list, key = { _, item -> item.id }) { i, item ->
+        val shape = stackShape(i, list.size)
+        Box(Modifier.animateItem().padding(horizontal = 16.dp, vertical = 1.dp)) {
+            SwipeRow(vm, item, undo, shape) { ItemRow(item, item.id == selectedId, shape, onOpen) }
+        }
+    }
+
 @Composable
-fun ItemRow(item: ItemEntity, selected: Boolean, onOpen: (Long) -> Unit) {
+fun ItemRow(item: ItemEntity, selected: Boolean, shape: Shape, onOpen: (Long) -> Unit) {
     val today = LocalDate.now()
     val supporting = buildList {
         if (item.kind == Kind.FOOD) add(item.storage.label)
@@ -198,11 +207,10 @@ fun ItemRow(item: ItemEntity, selected: Boolean, onOpen: (Long) -> Unit) {
     }.joinToString(" · ")
     ListItem(
         modifier = Modifier
-            .padding(horizontal = 8.dp, vertical = 2.dp)
-            .clip(MaterialTheme.shapes.large)
+            .clip(shape)
             .clickable { onOpen(item.id) },
         colors = ListItemDefaults.colors(
-            containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
+            containerColor = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainer,
         ),
         leadingContent = { CategoryBadge(item.category) },
         headlineContent = { Text(item.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -247,7 +255,7 @@ fun rememberUndoBar(host: SnackbarHostState): UndoBar {
 
 /** Swipe right = used up, swipe left = thrown out / gone, with Undo. */
 @Composable
-fun SwipeRow(vm: MainViewModel, item: ItemEntity, undo: UndoBar, content: @Composable () -> Unit) {
+fun SwipeRow(vm: MainViewModel, item: ItemEntity, undo: UndoBar, shape: Shape, content: @Composable () -> Unit) {
     val leftStatus = if (item.kind == Kind.FOOD) ItemStatus.WASTED else if (item.kind == Kind.DURABLE) ItemStatus.GONE else ItemStatus.USED
     val state = rememberSwipeToDismissBoxState()
     val f = LocalFreshness.current
@@ -268,7 +276,7 @@ fun SwipeRow(vm: MainViewModel, item: ItemEntity, undo: UndoBar, content: @Compo
                 }, label = "swipe",
             )
             Box(
-                Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 2.dp).clip(MaterialTheme.shapes.large).background(color).padding(horizontal = 24.dp),
+                Modifier.fillMaxSize().background(color, shape).padding(horizontal = 24.dp),
                 contentAlignment = if (dir == SwipeToDismissBoxValue.StartToEnd) Alignment.CenterStart else Alignment.CenterEnd,
             ) {
                 if (dir == SwipeToDismissBoxValue.StartToEnd) Icon(Icons.Filled.CheckCircle, "Used", tint = f.onFresh)
@@ -276,5 +284,4 @@ fun SwipeRow(vm: MainViewModel, item: ItemEntity, undo: UndoBar, content: @Compo
             }
         },
     ) { content() }
-    Spacer(Modifier.height(2.dp))
 }

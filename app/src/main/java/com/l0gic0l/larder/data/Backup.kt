@@ -46,7 +46,7 @@ class Backup(private val context: Context, private val db: LarderDatabase, priva
         private const val STAGING = "restore_staging"
         private const val READY = "ready"
         private const val FIXUP = "restore_fixup.json"
-        private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+        private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true; coerceInputValues = true }
 
         /** Call before the database is opened: puts a confirmed restore in place. */
         fun applyPending(context: Context) {
