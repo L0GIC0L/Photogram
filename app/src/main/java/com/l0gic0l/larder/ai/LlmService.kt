@@ -50,22 +50,19 @@ open class LlmService(
     private val _state = MutableStateFlow<LlmState>(LlmState.Idle)
     val state: StateFlow<LlmState> = _state
 
-    open suspend fun isAvailable(): Boolean {
-        val s = settings.current()
-        val opt = ModelCatalog.byId(s.modelId) ?: return false
-        return s.useAi && models.isInstalled(opt)
-    }
+    open suspend fun isAvailable(): Boolean = settings.current().useAi && models.chosen() != null
 
     private suspend fun ensureEngine(): Engine = withContext(Dispatchers.Default) {
         val s = settings.current()
-        val opt = ModelCatalog.byId(s.modelId)?.takeIf { models.isInstalled(it) }
-            ?: models.installed().firstOrNull()
-            ?: run { _state.value = LlmState.NotInstalled; error("No AI model downloaded yet") }
-        val key = "${opt.id}|${s.useGpu}"
+        val opt = models.chosen()
+            ?: run { _state.value = LlmState.NotInstalled; error("No AI model on this phone yet") }
+        val file = models.file(opt)
+        // With the file's date: a model may be imported or downloaded again over the loaded one.
+        val key = "${opt.id}|${file.lastModified()}|${s.useGpu}"
         engine?.let { if (loadedKey == key) return@withContext it }
         engine?.close(); engine = null
         _state.value = LlmState.Loading
-        val path = models.file(opt).absolutePath
+        val path = file.absolutePath
         val attempts = if (s.useGpu) listOf<Pair<String, () -> Backend>>("GPU" to { Backend.GPU() }, "CPU" to { Backend.CPU() })
         else listOf("CPU" to { Backend.CPU() })
         var lastError: Throwable? = null

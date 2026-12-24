@@ -79,6 +79,10 @@ fun LarderSettings(vm: MainViewModel, s: AppSettings, page: String? = null, onBa
     val restoreLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) stage(uri)
     }
+    // Any type: Android has none for .litertlm files.
+    val modelLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.importModel(uri)
+    }
     // Weekly backups were switched on before a folder was chosen: turn them on once it is.
     var autoAfterPick by rememberSaveable { mutableStateOf(false) }
     val folderLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -159,6 +163,7 @@ fun LarderSettings(vm: MainViewModel, s: AppSettings, page: String? = null, onBa
         editBudget = { editBudget = true },
         addWidget = if (widgets.isRequestPinAppWidgetSupported) ({ widgets.requestPinAppWidget(ComponentName(ctx, LarderWidgetReceiver::class.java), null, null) }) else null,
         pickFolder = { folderLauncher.launch(null) },
+        pickModel = { modelLauncher.launch(arrayOf("*/*")) },
         setAutoBackup = { on -> if (on && !hasFolder) { autoAfterPick = true; folderLauncher.launch(null) } else vm.setAutoBackup(on) },
         setScanLogs = { on -> if (on && !hasFolder) Toast.makeText(ctx, "Choose a backup folder first", Toast.LENGTH_LONG).show() else vm.setScanLogs(on) },
         backUpNow = {

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.FileOpen
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Save
@@ -42,7 +43,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.l0gic0l.larder.ai.DownloadState
+import com.l0gic0l.larder.ai.ImportState
 import com.l0gic0l.larder.ai.LlmState
+import com.l0gic0l.larder.ai.ModelCatalog
 import com.l0gic0l.larder.ai.ModelOption
 import com.l0gic0l.larder.data.AppSettings
 import com.l0gic0l.larder.ui.MainViewModel
@@ -113,10 +116,10 @@ internal fun BackUpRow(state: SettingsState, failed: Boolean, act: SettingsActio
 internal fun TestRow(vm: MainViewModel) {
     val llm by vm.llmState.collectAsStateWithLifecycle()
     val test by vm.testResult.collectAsStateWithLifecycle()
-    val status = when (val l = llm) {
-        LlmState.Idle -> "Model not loaded (loads on first use)"
+    val installed by vm.installedModels.collectAsStateWithLifecycle()
+    val status = if (installed.isEmpty()) "No model installed" else when (val l = llm) {
+        LlmState.Idle, LlmState.NotInstalled -> "Model not loaded (loads on first use)"
         LlmState.Loading -> "Loading model…"
-        LlmState.NotInstalled -> "No model installed"
         is LlmState.Ready -> "${l.modelName} ready on ${l.backend}"
         is LlmState.Error -> "Error: ${l.message}"
     }
@@ -130,7 +133,7 @@ internal fun TestRow(vm: MainViewModel) {
 @Composable
 internal fun ModelRow(vm: MainViewModel, opt: ModelOption, s: AppSettings) {
     val dl by vm.download.collectAsStateWithLifecycle()
-    val installed = vm.isInstalled(opt) || (dl as? DownloadState.Done)?.modelId == opt.id
+    val installed = opt in vm.installedModels.collectAsStateWithLifecycle().value
     val selected = s.modelId == opt.id && installed
     val running = dl as? DownloadState.Running
     val failed = (dl as? DownloadState.Failed)?.takeIf { it.modelId == opt.id }
@@ -154,6 +157,40 @@ internal fun ModelRow(vm: MainViewModel, opt: ModelOption, s: AppSettings) {
                 else -> {
                     if (failed != null) Text(failed.reason, color = MaterialTheme.colorScheme.error)
                     Button({ vm.download(opt) }, enabled = running == null, shapes = ButtonDefaults.shapes()) { Text("Download (%.1f GB)".format(opt.sizeBytes / 1e9)) }
+                }
+            }
+        }
+    }
+}
+
+/** The model file the user brings: a button to pick one, then the same choices as a downloaded model. */
+@Composable
+internal fun ImportRow(vm: MainViewModel, s: AppSettings, onPick: () -> Unit) {
+    val opt = ModelCatalog.IMPORTED
+    val importing by vm.importing.collectAsStateWithLifecycle()
+    val installed = opt in vm.installedModels.collectAsStateWithLifecycle().value
+    val selected = s.modelId == opt.id && installed
+    Column {
+        RowFrame(opt.name, if (installed) s.importedModel else opt.blurb, Icons.Rounded.FileOpen, active = selected) {
+            if (selected) Icon(Icons.Rounded.CheckCircle, "In use", Modifier.size(28.dp), tint = MaterialTheme.colorScheme.primary)
+        }
+        Column(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            when (val i = importing) {
+                is ImportState.Copying -> {
+                    if (i.total > 0) LinearWavyProgressIndicator(progress = { i.done.toFloat() / i.total }, modifier = Modifier.fillMaxWidth())
+                    else LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Copying, %.0f MB so far".format(i.done / 1e6), Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
+                        TextButton({ vm.cancelImport() }, shapes = ButtonDefaults.shapes()) { Text("Cancel") }
+                    }
+                }
+                else -> {
+                    if (i is ImportState.Failed) Text(i.reason, color = MaterialTheme.colorScheme.error)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (installed && !selected) Button({ vm.setModel(opt.id) }, shapes = ButtonDefaults.shapes()) { Text("Use this model") }
+                        OutlinedButton(onPick, shapes = ButtonDefaults.shapes()) { Text(if (installed) "Replace" else "Import a file") }
+                        if (installed) OutlinedButton({ vm.deleteModel(opt) }, shapes = ButtonDefaults.shapes()) { Text("Delete") }
+                    }
                 }
             }
         }

@@ -5,7 +5,7 @@ An Android receipt scanner and pantry tracker. It reads grocery receipts on the 
 ## What it does
 
 - **Reads receipts on the phone.** Google ML Kit's document scanner and text recognition; no receipt leaves the phone. Scan several back to back: they wait in a queue and are read in the background. Photos and PDFs can be imported or shared to Larder.
-- **Works out what each line is.** Store-brand catalogues for Aldi, Walmart, Target, Kroger, Costco and 11 more chains, built from Open Food Facts. An optional on-device AI model (Gemma 4 E2B on LiteRT-LM, downloaded in the app) decodes shorthand such as `GV 2% MLK GAL` and sorts items into categories.
+- **Works out what each line is.** Store-brand catalogues for Aldi, Walmart, Target, Kroger, Costco and 11 more chains, built from Open Food Facts. An optional on-device AI model (Gemma 4 E2B on LiteRT-LM, downloaded in the app or imported from a file) decodes shorthand such as `GV 2% MLK GAL` and sorts items into categories.
 - **Pantry and Things.** Food gets a use-by estimate from where it's kept (fridge, freezer or pantry), and Larder learns from the dates you correct. You can also scan the date on the package. Things that aren't food keep their return windows and warranties.
 - **Home and a home-screen widget.** Shows food to use soon and what to cook with it (39 built-in meals, plus ideas from the AI), along with return windows, the shopping list and this month's spending. Swipe food to mark it used up or thrown out, with Undo.
 - **Shopping list.** Used-up food can go on it automatically.
